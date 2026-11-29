@@ -9,6 +9,7 @@ import pytest
 from app.domain.enums import EventType, ExecutionMode
 from app.domain.errors import (
     AuthenticationError,
+    InvalidRequestError,
     ProviderTimeoutError,
     RateLimitedError,
     TransientProviderError,
@@ -582,3 +583,55 @@ async def test_refresh_models_discovers_live_agy_models(tmp_path: object) -> Non
         # Second call within TTL uses cache
         await provider.refresh_models()
         assert mock_discover.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_direct_qa_with_explicit_model_omits_conflicting_effort_flag() -> None:
+    provider = _make_provider(executable="agy")
+    task = running_task(
+        user="hi",
+        model="gemini-4-neon-medium",
+        execution_mode=ExecutionMode.DIRECT_QA,
+        extra={"direct_qa": True, "mode": "plan"},
+    )
+
+    mock_process = MagicMock()
+    mock_process.returncode = 0
+    mock_process.stdout = asyncio.StreamReader()
+    mock_process.stdout.feed_data(b'{"event":"result","result":{"status":"SUCCESS"}}\n')
+    mock_process.stdout.feed_eof()
+    mock_process.stderr = asyncio.StreamReader()
+    mock_process.stderr.feed_eof()
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_process) as mock_exec:
+        _ = [e async for e in provider.stream_execute(task)]
+        call_args = list(mock_exec.call_args[0])
+        assert "--model" in call_args
+        assert call_args[call_args.index("--model") + 1] == "gemini-4-neon-medium"
+        assert "--effort" not in call_args
+
+
+@pytest.mark.asyncio
+async def test_ndjson_result_error_classified_as_invalid_request() -> None:
+    provider = _make_provider(executable="agy")
+    task = running_task(user="hi", model="gemini-4-neon-medium")
+
+    mock_process = MagicMock()
+    mock_process.returncode = 1
+    mock_process.stdout = asyncio.StreamReader()
+    mock_process.stdout.feed_data(
+        b'{"event":"result","result":{"status":"ERROR",'
+        b'"error":"invalid model selection: --model gemini-4-neon-medium '
+        b'conflicts with --effort=low"}}\n'
+    )
+    mock_process.stdout.feed_eof()
+    mock_process.stderr = asyncio.StreamReader()
+    mock_process.stderr.feed_eof()
+    mock_process.wait = AsyncMock(return_value=1)
+
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_process),
+        pytest.raises(InvalidRequestError, match="conflicts with --effort=low"),
+    ):
+        _ = [e async for e in provider.stream_execute(task)]

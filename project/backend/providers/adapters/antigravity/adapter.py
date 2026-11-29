@@ -21,6 +21,7 @@ from app.domain.errors import (
     AuthenticationError,
     ExecutionCancelledError,
     InvalidRequestError,
+    ProviderError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
@@ -136,6 +137,44 @@ class AntigravityProvider(BaseAgentRunner):
                     await asyncio.to_thread(proc.wait, timeout=3.0)
             except (TimeoutError, OSError, Exception):
                 proc.kill()
+
+    def _classify_process_error(
+        self,
+        returncode: int,
+        stderr_buffer: list[str],
+        result_errors: list[str],
+    ) -> ProviderError:
+        """Map CLI stderr and NDJSON result errors to typed ProviderError subclasses."""
+        stderr_text = "".join(stderr_buffer).strip()
+        parts: list[str] = []
+        for err in result_errors:
+            if err and err not in parts:
+                parts.append(err)
+        if stderr_text and not any(stderr_text in p or p in stderr_text for p in parts):
+            parts.append(stderr_text)
+        err_text = "\n".join(parts).strip()
+        err_lower = err_text.lower()
+        if "rate limit" in err_lower or "429" in err_lower or "quota" in err_lower:
+            return RateLimitedError(err_text, provider_id=self.config.id)
+        if any(k in err_lower for k in ("unauthorized", "permission denied", "401", "403")):
+            return AuthenticationError(err_text, provider_id=self.config.id)
+        if "timeout" in err_lower or "timed out" in err_lower:
+            return ProviderTimeoutError(err_text, provider_id=self.config.id)
+        if any(
+            k in err_lower
+            for k in (
+                "invalid argument",
+                "unknown flag",
+                "invalid model",
+                "conflicts with",
+                "not supported for model",
+            )
+        ):
+            return InvalidRequestError(err_text, provider_id=self.config.id)
+        return TransientProviderError(
+            f"agy subprocess exited with code {returncode}: {err_text}",
+            provider_id=self.config.id,
+        )
 
     async def stream_execute(
         self,
@@ -253,29 +292,23 @@ class AntigravityProvider(BaseAgentRunner):
                     stderr_buffer.append(err_line.decode("utf-8", errors="replace"))
 
         stderr_task = asyncio.create_task(drain_stderr())
+        result_errors: list[str] = []
 
         try:
             assert process.stdout is not None
-            async for ev in self._parser.parse_stream(process.stdout, task):
+            async for ev in self._parser.parse_stream(
+                process.stdout, task, error_sink=result_errors
+            ):
                 yield ev
 
             await process.wait()
             await stderr_task
 
-            if process.returncode != 0:
-                err_text = "".join(stderr_buffer).strip()
-                err_lower = err_text.lower()
-                if "rate limit" in err_lower or "429" in err_lower or "quota" in err_lower:
-                    raise RateLimitedError(err_text, provider_id=self.config.id)
-                if any(k in err_lower for k in ("unauthorized", "permission denied", "401", "403")):
-                    raise AuthenticationError(err_text, provider_id=self.config.id)
-                if "timeout" in err_lower or "timed out" in err_lower:
-                    raise ProviderTimeoutError(err_text, provider_id=self.config.id)
-                if "invalid argument" in err_lower or "unknown flag" in err_lower:
-                    raise InvalidRequestError(err_text, provider_id=self.config.id)
-                raise TransientProviderError(
-                    f"agy subprocess exited with code {process.returncode}: {err_text}",
-                    provider_id=self.config.id,
+            if process.returncode != 0 or result_errors:
+                raise self._classify_process_error(
+                    process.returncode if process.returncode is not None else 1,
+                    stderr_buffer,
+                    result_errors,
                 )
 
             yield self.event(task, EventType.DONE, finish_reason="stop")
@@ -351,8 +384,11 @@ class AntigravityProvider(BaseAgentRunner):
                 elif tag == "stderr_eof":
                     stderr_done = True
 
+        result_errors: list[str] = []
         try:
-            async for ev in self._parser.parse_stream(line_stream(), task):
+            async for ev in self._parser.parse_stream(
+                line_stream(), task, error_sink=result_errors
+            ):
                 yield ev
 
             ret = await asyncio.to_thread(process.wait)
@@ -366,21 +402,8 @@ class AntigravityProvider(BaseAgentRunner):
                 except (TimeoutError, asyncio.TimeoutError):
                     break
 
-            if ret != 0:
-                err_text = "".join(stderr_buffer).strip()
-                err_lower = err_text.lower()
-                if "rate limit" in err_lower or "429" in err_lower or "quota" in err_lower:
-                    raise RateLimitedError(err_text, provider_id=self.config.id)
-                if any(k in err_lower for k in ("unauthorized", "permission denied", "401", "403")):
-                    raise AuthenticationError(err_text, provider_id=self.config.id)
-                if "timeout" in err_lower or "timed out" in err_lower:
-                    raise ProviderTimeoutError(err_text, provider_id=self.config.id)
-                if "invalid argument" in err_lower or "unknown flag" in err_lower:
-                    raise InvalidRequestError(err_text, provider_id=self.config.id)
-                raise TransientProviderError(
-                    f"agy subprocess exited with code {ret}: {err_text}",
-                    provider_id=self.config.id,
-                )
+            if ret != 0 or result_errors:
+                raise self._classify_process_error(ret, stderr_buffer, result_errors)
 
             yield self.event(task, EventType.DONE, finish_reason="stop")
 

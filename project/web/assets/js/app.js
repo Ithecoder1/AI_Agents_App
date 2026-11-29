@@ -1000,6 +1000,11 @@
     const tokensStr = usage.total_tokens ? `${usage.total_tokens} tokens` : null;
     const costStr = usage.cost_usd ? formatCost(usage.cost_usd) : null;
 
+    const errInfo = extractMessageError(meta, status);
+    const errorBannerHtml = errInfo
+      ? buildErrorBannerHtml(msg.id, errInfo.code, errInfo.message)
+      : '';
+
     turnDiv.innerHTML = `
       <div class="msg-avatar" title="Vibe Agent">⚡</div>
       <div class="msg-body-wrapper" style="width:100%;">
@@ -1016,6 +1021,8 @@
           <div class="msg-text-content" id="msg-content-${msg.id}">
             ${formatMarkdown(msg.content)}
           </div>
+
+          ${errorBannerHtml}
 
           ${(latencyStr || tokensStr || costStr) ? `
             <div class="msg-telemetry-footer">
@@ -1064,6 +1071,56 @@
     }
 
     return turnDiv;
+  }
+
+  function extractMessageError(meta, status) {
+    const raw = (meta && (meta.error || (meta.extensions && meta.extensions.error))) || null;
+    if (raw && typeof raw === 'object') {
+      return {
+        code: raw.code || '',
+        message: raw.message || 'The prompt failed to execute.',
+      };
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+      return { code: '', message: raw.trim() };
+    }
+    if (status === 'error') {
+      return { code: 'error', message: 'The prompt failed to execute.' };
+    }
+    return null;
+  }
+
+  function buildErrorBannerHtml(messageId, errCode, errMessage) {
+    const safeCode = errCode ? `<span class="msg-error-code">${escapeHtml(String(errCode))}</span>` : '';
+    const safeMsg = escapeHtml(String(errMessage || 'The prompt failed to execute.'));
+    return `
+      <div class="msg-error-banner" id="msg-error-${escapeHtml(String(messageId))}" role="alert">
+        <div class="msg-error-header">
+          <span>✕ Execution Failed</span>
+          ${safeCode}
+        </div>
+        <div class="msg-error-text">${safeMsg}</div>
+      </div>
+    `;
+  }
+
+  function renderLiveMessageError(msgElement, messageId, errCode, errMessage) {
+    if (!msgElement) return;
+    const bubble = msgElement.querySelector('.msg-bubble');
+    if (!bubble) return;
+    const existing = document.getElementById(`msg-error-${messageId}`);
+    const html = buildErrorBannerHtml(messageId, errCode, errMessage);
+    if (existing) {
+      existing.outerHTML = html;
+    } else {
+      const contentEl = bubble.querySelector('.msg-text-content');
+      if (contentEl) {
+        contentEl.insertAdjacentHTML('afterend', html);
+      } else {
+        bubble.insertAdjacentHTML('beforeend', html);
+      }
+    }
+    scrollToBottom();
   }
 
   function scrollToBottom() {
@@ -1228,7 +1285,23 @@
 
     } catch (err) {
       console.error('Failed to start turn:', err);
-      alert(`Execution error: ${err.message}`);
+      const errId = `inline-${Date.now()}`;
+      const errCard = document.createElement('div');
+      errCard.className = 'msg-turn assistant';
+      errCard.innerHTML = `
+        <div class="msg-avatar" title="Vibe Agent">⚡</div>
+        <div class="msg-body-wrapper" style="width:100%;">
+          <div class="msg-bubble">
+            <div class="msg-header">
+              <span class="msg-model-tag">${escapeHtml(model || providerId)}</span>
+              <span class="msg-status-pill error">✕ Error</span>
+            </div>
+            ${buildErrorBannerHtml(errId, 'request_error', err.message || 'Failed to execute prompt.')}
+          </div>
+        </div>
+      `;
+      el.messagesContainer.appendChild(errCard);
+      scrollToBottom();
       el.btnExecute.style.display = 'inline-flex';
       el.btnStop.style.display = 'none';
     }
@@ -1744,6 +1817,11 @@
             wfBadge.textContent = '✓ Completed';
           }
         }
+        if (isFailed) {
+          const errCode = data.code || (data.error && data.error.code) || 'error';
+          const errMsg = data.message || (data.error && data.error.message) || 'The prompt failed to execute.';
+          renderLiveMessageError(msgElement, messageId, errCode, errMsg);
+        }
       }
       el.btnExecute.style.display = 'inline-flex';
       el.btnStop.style.display = 'none';
@@ -1759,6 +1837,8 @@
       });
 
     } else if (type === 'error') {
+      const errCode = data.code || (data.error && data.error.code) || 'error';
+      const errMsg = data.message || (data.error && data.error.message) || 'The prompt failed to execute.';
       if (msgElement) {
         const pill = msgElement.querySelector('.msg-status-pill');
         if (pill) {
@@ -1775,9 +1855,22 @@
           wfBadge.className = 'workflow-header-badge cancelled';
           wfBadge.textContent = '✕ Error';
         }
+        renderLiveMessageError(msgElement, messageId, errCode, errMsg);
       }
       el.btnExecute.style.display = 'inline-flex';
       el.btnStop.style.display = 'none';
+
+      // Refresh session so persisted error details and telemetry stay in sync
+      if (activeSessionId) {
+        API.fetchChatSession(activeSessionId).then(session => {
+          if (session && session.id === activeSessionId) {
+            activeSessionData = session;
+            updateSessionTelemetryBar();
+            renderChatSessionsList();
+            renderMessagesThread();
+          }
+        });
+      }
     }
   }
 

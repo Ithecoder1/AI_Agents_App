@@ -23,6 +23,8 @@ class AntigravityStreamParser:
         self,
         stdout: asyncio.StreamReader | AsyncIterator[bytes],
         task: ExecutionTask,
+        *,
+        error_sink: list[str] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         seen_result_usage = False
         fallback_usage: Usage | None = None
@@ -149,6 +151,10 @@ class AntigravityStreamParser:
 
             elif event_name == "result":
                 res = payload.get("result", {})
+                if error_sink is not None:
+                    res_error = res.get("error")
+                    if isinstance(res_error, str) and res_error.strip():
+                        error_sink.append(res_error.strip())
                 usage_data = res.get("usage", {})
                 if isinstance(usage_data, dict):
                     usage = Usage(

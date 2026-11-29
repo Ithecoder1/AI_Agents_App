@@ -81,7 +81,7 @@ class AntigravityCommandBuilder:
             cmd.append("--dangerously-skip-permissions")
 
         effort_flags: list[str] = []
-        if "--effort" not in extra_args:
+        if not normalized_model and "--effort" not in extra_args:
             effort_flags = ["--effort", "low"]
 
         real_tools = {t for t in target_tools if t != "search_available_tools"}

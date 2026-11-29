@@ -10,7 +10,9 @@ import asyncio
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,12 @@ from app.domain.ports.agent_provider import ProviderDeps
 from app.domain.tools import ToolDescriptor, ToolRetrievalPolicy
 
 from providers.adapters.antigravity.command import AntigravityCommandBuilder
+from providers.adapters.antigravity.models import (
+    DEFAULT_ANTIGRAVITY_MODELS,
+    discover_agy_models,
+    normalize_model_name,
+    resolve_agy_executable,
+)
 from providers.adapters.antigravity.stream import AntigravityStreamParser
 from providers.kit import BaseAgentRunner, ResolvedExecutionPlan
 
@@ -49,7 +57,7 @@ class AntigravityProvider(BaseAgentRunner):
         idempotent=False,
         can_modify_workspace=True,
         reports_usage=True,
-        models=("gemini-3.5-flash", "gemini-3.6-flash", "default"),
+        models=DEFAULT_ANTIGRAVITY_MODELS,
     )
 
     def __init__(self, config: AgentProviderConfig, deps: ProviderDeps) -> None:
@@ -57,6 +65,13 @@ class AntigravityProvider(BaseAgentRunner):
         options = config.options
         self._executable = str(options.get("executable", "agy"))
         self._mode = str(options.get("mode", "cli")).lower()
+        self._default_model = normalize_model_name(options.get("default_model"))
+        self._discover_models = bool(options.get("discover_models", True))
+        self._models_cache_ttl_s = float(options.get("models_cache_ttl_s", 300.0))
+        self._models_timeout_s = float(options.get("models_timeout_s", 5.0))
+        self._models_explicit = "models" in config.capabilities
+        self._discovered_models: tuple[str, ...] | None = None
+        self._models_fetched_at: float = 0.0
         self._skip_permissions = bool(options.get("skip_permissions", False))
         self._allowed_workspaces = [
             Path(p).resolve() for p in options.get("allowed_workspaces", [])
@@ -64,32 +79,38 @@ class AntigravityProvider(BaseAgentRunner):
         self._running_processes: dict[str, Any] = {}
         self._parser = AntigravityStreamParser(event_factory=self.event)
 
+    @property
+    def capabilities(self) -> ProviderCapabilities:
+        if self._discovered_models is not None and not self._models_explicit:
+            return replace(self._capabilities, models=self._discovered_models)
+        return self._capabilities
+
     def _resolve_executable(self) -> str:
         """Resolve absolute path to agy binary, prioritizing .exe over local scripts."""
-        import sys
+        return resolve_agy_executable(self._executable)
 
-        target = self._executable
-        if sys.platform == "win32":
-            candidates = [
-                f"{target}.exe" if not target.lower().endswith(".exe") else target,
-                "agy.exe",
-                target,
-                "agy",
-            ]
-        else:
-            candidates = [target, "agy"]
+    async def refresh_models(self, *, force: bool = False) -> tuple[str, ...]:
+        """Discover live models from ``agy models`` and cache them for capabilities."""
+        if self._mode == "sdk" or not self._discover_models or self._models_explicit:
+            return self.capabilities.models
 
-        for cand in candidates:
-            resolved = shutil.which(cand)
-            if resolved:
-                res_path = Path(resolved).resolve()
-                if sys.platform == "win32" and res_path.suffix.lower() in (".cmd", ".bat"):
-                    exe_cand = shutil.which(f"{res_path.stem}.exe") or shutil.which("agy.exe")
-                    if exe_cand:
-                        return str(Path(exe_cand).resolve())
-                return str(res_path)
+        now = time.monotonic()
+        if (
+            not force
+            and self._discovered_models is not None
+            and (now - self._models_fetched_at) < self._models_cache_ttl_s
+        ):
+            return self.capabilities.models
 
-        return target
+        resolved = self._resolve_executable()
+        if not Path(resolved).is_file():  # noqa: ASYNC240
+            return self.capabilities.models
+
+        discovered = await discover_agy_models(resolved, timeout_s=self._models_timeout_s)
+        if discovered:
+            self._discovered_models = ("default", *(m for m in discovered if m != "default"))
+            self._models_fetched_at = now
+        return self.capabilities.models
 
     async def health_check(self) -> HealthStatus:
         """Verify presence of local `agy` executable or SDK readiness."""
@@ -97,6 +118,7 @@ class AntigravityProvider(BaseAgentRunner):
             return HealthStatus.up()
         resolved = self._resolve_executable()
         if shutil.which(resolved) or Path(resolved).is_file():  # noqa: ASYNC240
+            await self.refresh_models()
             return HealthStatus.up()
         return HealthStatus.down(
             f"Antigravity CLI executable {self._executable!r} not found in PATH"
@@ -153,8 +175,10 @@ class AntigravityProvider(BaseAgentRunner):
         is_direct_qa = (plan.mode == ExecutionMode.DIRECT_QA) or plan.suppress_tools
         target_tools = set() if is_direct_qa else {t.name for t in plan.tools}
 
+        selected_model = normalize_model_name(task.params.model) or self._default_model
+
         if self._mode == "sdk":
-            async for ev in self._stream_execute_sdk(task, target_cwd, plan):
+            async for ev in self._stream_execute_sdk(task, target_cwd, plan, model=selected_model):
                 yield ev
             return
 
@@ -178,6 +202,7 @@ class AntigravityProvider(BaseAgentRunner):
             skip_permissions=skip_perm,
             extra_args=extra_args,
             mode=task.params.extra.get("mode"),
+            model=selected_model,
         )
 
         real_tools = {t for t in target_tools if t != "search_available_tools"}
@@ -193,6 +218,7 @@ class AntigravityProvider(BaseAgentRunner):
             EventType.STATUS,
             state="started",
             provider=self.config.id,
+            model=selected_model or "default",
             mode=mode_label,
             workspace=str(target_cwd),
             command=cmd_str,
@@ -371,14 +397,18 @@ class AntigravityProvider(BaseAgentRunner):
         task: ExecutionTask,
         target_cwd: Path,
         plan: ResolvedExecutionPlan,
+        *,
+        model: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Stream execution via local Antigravity SDK mode."""
-        sdk_cmd = f"antigravity-sdk execute --workspace {target_cwd}"
+        model_flag = f" --model {model}" if model else ""
+        sdk_cmd = f"antigravity-sdk execute --workspace {target_cwd}{model_flag}"
         yield self.event(
             task,
             EventType.STATUS,
             state="started",
             provider=self.config.id,
+            model=model or "default",
             mode="sdk",
             workspace=str(target_cwd),
             command=sdk_cmd,

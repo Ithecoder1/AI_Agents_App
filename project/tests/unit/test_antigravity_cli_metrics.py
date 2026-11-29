@@ -97,6 +97,8 @@ def test_cli_parser_flags() -> None:
             "test prompt",
             "--tools",
             "view_file,list_dir",
+            "--model",
+            "claude-sonnet-5-5-high",
             "--system",
             "Follow rules",
             "--no-metrics",
@@ -104,8 +106,12 @@ def test_cli_parser_flags() -> None:
     )
     assert args.prompt == "test prompt"
     assert args.tools == "view_file,list_dir"
+    assert args.model == "claude-sonnet-5-5-high"
     assert args.system_instructions == "Follow rules"
     assert args.no_metrics is True
+
+    list_args = parser.parse_args(["--list-models"])
+    assert list_args.list_models is True
 
 
 @pytest.mark.asyncio
@@ -245,3 +251,27 @@ async def test_run_agy_stream_formats(capsys: pytest.CaptureFixture[str]) -> Non
 
     out2 = capsys.readouterr().out
     assert '{"event":"step_update","step_update":{"thought_delta":"pondering..."}}' in out2
+
+
+@pytest.mark.asyncio
+async def test_run_agy_stream_forwards_model_flag() -> None:
+    mock_process = MagicMock()
+    mock_process.returncode = 0
+    mock_process.stdout = asyncio.StreamReader()
+    mock_process.stdout.feed_data(b'{"event":"result","result":{"usage":{}}}\n')
+    mock_process.stdout.feed_eof()
+    mock_process.stderr = asyncio.StreamReader()
+    mock_process.stderr.feed_eof()
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_process) as mock_exec:
+        rc = await run_agy_stream(
+            prompt="hello",
+            model="gemini-4-neon-xhigh",
+            show_metrics=False,
+        )
+
+    assert rc == 0
+    call_args = list(mock_exec.call_args[0])
+    assert "--model" in call_args
+    assert call_args[call_args.index("--model") + 1] == "gemini-4-neon-xhigh"

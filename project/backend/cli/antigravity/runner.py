@@ -4,13 +4,37 @@ from __future__ import annotations
 
 import asyncio
 
+from providers.adapters.antigravity.models import (
+    ANTIGRAVITY_MODEL_CATALOG,
+    discover_agy_models_with_labels,
+    resolve_agy_executable,
+)
+
 from .parser import parse_args
 from .stream_runner import run_agy_stream
+
+
+async def _print_available_models() -> int:
+    """List live models from ``agy models`` with fallback to the built-in catalog."""
+    executable = resolve_agy_executable("agy")
+    models = await discover_agy_models_with_labels(executable)
+    if not models:
+        models = tuple(
+            (slug, label) for slug, label in ANTIGRAVITY_MODEL_CATALOG if slug != "default"
+        )
+    for slug, label in models:
+        print(f"{slug}\t{label}")
+    return 0
 
 
 def run_cli_main() -> int:
     """CLI entrypoint invoked by antigravity.py."""
     args, extra_args = parse_args()
+
+    if args.list_models or (
+        args.print_prompt is None and args.prompt == "models" and not extra_args
+    ):
+        return asyncio.run(_print_available_models())
 
     mode = "direct_qa" if args.direct_qa else ("dynamic" if args.dynamic or args.tools else "full")
     requested_tools = (
@@ -46,6 +70,7 @@ def run_cli_main() -> int:
             tools_str=args.tools,
             extra_passthrough_args=extra_args,
             mode=args.mode,
+            model=args.model,
             verbose=args.verbose,
             log_file=args.log_file,
             skip_permissions=args.dangerously_skip_permissions,

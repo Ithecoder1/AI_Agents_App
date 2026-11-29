@@ -51,6 +51,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Set the agent execution mode for this session (accept-edits, auto, plan)",
     )
     parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help=(
+            "Model slug for the Antigravity CLI session "
+            "(e.g. gemini-4-neon-high, claude-sonnet-5-5-high)"
+        ),
+    )
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="List all models currently offered by the local agy CLI and exit",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",

@@ -49,13 +49,18 @@ class AntigravityStreamParser:
             if event_name == "init":
                 init_meta = payload.get("init", {})
                 conv_id = payload.get("conversation_id", "")
+                init_event_data: dict[str, object] = {
+                    "state": "running",
+                    "conversation_id": conv_id,
+                    "tools_count": len(init_meta.get("tools", [])),
+                    "raw_payload": payload,
+                }
+                if init_meta.get("model"):
+                    init_event_data["model"] = init_meta["model"]
                 yield self._event(
                     task,
                     EventType.STATUS,
-                    state="running",
-                    conversation_id=conv_id,
-                    tools_count=len(init_meta.get("tools", [])),
-                    raw_payload=payload,
+                    **init_event_data,
                 )
 
             elif event_name == "step_update":

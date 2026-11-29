@@ -57,7 +57,8 @@ providers:
     options:
       mode: cli                 # cli | sdk
       executable: agy
-      # Flags are unverified until `agy --help` can be checked on this machine.
+      default_model: default    # "default" defers to agy CLI; or pick any `agy models` slug
+      discover_models: true     # auto-discovers live models from `agy models` (cached)
       args_template: ["-p", "{prompt}", "--output-format", "stream-json"]
       allowed_workspaces: []    # absolute paths; the agent may only run inside these
       skip_permissions: false   # maps to --dangerously-skip-permissions; keep false

@@ -13,6 +13,7 @@ from typing import Any
 from providers.adapters.antigravity.command import (
     AntigravityCommandBuilder,
 )
+from providers.adapters.antigravity.models import resolve_agy_executable
 
 from .metrics import (
     format_turn_metrics,
@@ -59,6 +60,7 @@ async def run_agy_stream(
     tools_str: str = "",
     extra_passthrough_args: list[str] | None = None,
     mode: str | None = None,
+    model: str | None = None,
     executable: str = "agy",
     verbose: bool = False,
     log_file: str | Path | None = None,
@@ -81,14 +83,16 @@ async def run_agy_stream(
     if show_metrics and verbose:
         print(format_turn_metrics(turn_metrics, phase="REQUEST", verbose=verbose))
 
+    resolved_executable = resolve_agy_executable(executable)
     cmd = AntigravityCommandBuilder.build_command(
-        executable=executable,
+        executable=resolved_executable,
         final_prompt=final_prompt,
         is_direct_qa=is_direct_qa,
         target_tools=tools_set,
         skip_permissions=skip_permissions,
         extra_args=extra_passthrough_args or [],
         mode=mode,
+        model=model,
     )
 
     log_path: Path | None = None

@@ -459,3 +459,126 @@ async def test_antigravity_popen_fallback_on_not_implemented_error() -> None:
         assert EventType.TOKEN in event_types
         assert EventType.DONE in event_types
         assert any("Hello!" in str(e.data.get("text", "")) for e in events)
+
+
+def test_antigravity_default_capabilities_expose_current_agy_models() -> None:
+    provider = _make_provider(executable="agy")
+    models = provider.capabilities.models
+    assert models[0] == "default"
+    for expected in (
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "gemini-4-carbon-high",
+        "gemini-4-argon-high",
+        "gemini-4-hydrogen-xhigh",
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-3.8-flash-high",
+        "claude-opus-5-5-high",
+        "claude-sonnet-5-5-high",
+        "gpt-oss-120b-medium",
+    ):
+        assert expected in models
+
+
+@pytest.mark.asyncio
+async def test_stream_execute_passes_selected_model_flag() -> None:
+    provider = _make_provider(executable="agy", default_model="gemini-3.8-flash-low")
+    task = running_task(
+        user="summarize",
+        model="claude-sonnet-5-5-high",
+        extra={"extra_args": ["--model", "should-not-duplicate", "--new-project"]},
+    )
+
+    mock_process = MagicMock()
+    mock_process.returncode = 0
+    mock_process.stdout = asyncio.StreamReader()
+    mock_process.stdout.feed_data(
+        b'{"event":"init","conversation_id":"c-1","init":{"model":"claude-sonnet-5-5-high","tools":[]}}\n'
+    )
+    mock_process.stdout.feed_data(b'{"event":"result","result":{"status":"SUCCESS"}}\n')
+    mock_process.stdout.feed_eof()
+    mock_process.stderr = asyncio.StreamReader()
+    mock_process.stderr.feed_eof()
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_process) as mock_exec:
+        events = [e async for e in provider.stream_execute(task)]
+        call_args = list(mock_exec.call_args[0])
+        assert call_args.count("--model") == 1
+        assert call_args[call_args.index("--model") + 1] == "claude-sonnet-5-5-high"
+        assert "--new-project" in call_args
+
+    status_events = [e for e in events if e.type is EventType.STATUS]
+    assert any(e.data.get("model") == "claude-sonnet-5-5-high" for e in status_events)
+
+
+@pytest.mark.asyncio
+async def test_stream_execute_falls_back_to_default_model_and_skips_literal_default() -> None:
+    provider_with_default = _make_provider(executable="agy", default_model="gemini-4-neon-high")
+    provider_plain = _make_provider(executable="agy", default_model="default")
+
+    def _mock_proc() -> MagicMock:
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.stdout = asyncio.StreamReader()
+        proc.stdout.feed_data(b'{"event":"result","result":{"status":"SUCCESS"}}\n')
+        proc.stdout.feed_eof()
+        proc.stderr = asyncio.StreamReader()
+        proc.stderr.feed_eof()
+        proc.wait = AsyncMock(return_value=0)
+        return proc
+
+    task = running_task(user="hello")
+    with patch("asyncio.create_subprocess_exec", return_value=_mock_proc()) as mock_exec:
+        _ = [e async for e in provider_with_default.stream_execute(task)]
+        call_args = list(mock_exec.call_args[0])
+        assert "--model" in call_args
+        assert call_args[call_args.index("--model") + 1] == "gemini-4-neon-high"
+
+    with patch("asyncio.create_subprocess_exec", return_value=_mock_proc()) as mock_exec:
+        _ = [e async for e in provider_plain.stream_execute(task)]
+        call_args = list(mock_exec.call_args[0])
+        assert "--model" not in call_args
+
+
+def test_parse_agy_models_output() -> None:
+    from providers.adapters.antigravity.models import parse_agy_models_output
+
+    raw = (
+        "Fetching available models...\n"
+        "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+        "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+        "gemini-4-neon-high\tDuplicate Should Be Ignored\n"
+        "\n"
+    )
+    assert parse_agy_models_output(raw) == ("gemini-4-neon-high", "claude-opus-5-5-high")
+
+
+@pytest.mark.asyncio
+async def test_refresh_models_discovers_live_agy_models(tmp_path: object) -> None:
+    from pathlib import Path
+
+    fake_bin = Path(str(tmp_path)) / "agy.exe"
+    fake_bin.write_text("", encoding="utf-8")
+
+    provider = _make_provider(executable=str(fake_bin), discover_models=True)
+
+    with (
+        patch.object(provider, "_resolve_executable", return_value=str(fake_bin)),
+        patch(
+            "providers.adapters.antigravity.adapter.discover_agy_models",
+            new=AsyncMock(return_value=("gemini-4-neon-xhigh", "claude-opus-5-5-high")),
+        ) as mock_discover,
+    ):
+        status = await provider.health_check()
+        assert status.ok
+        assert mock_discover.await_count == 1
+        assert provider.capabilities.models == (
+            "default",
+            "gemini-4-neon-xhigh",
+            "claude-opus-5-5-high",
+        )
+        # Second call within TTL uses cache
+        await provider.refresh_models()
+        assert mock_discover.await_count == 1

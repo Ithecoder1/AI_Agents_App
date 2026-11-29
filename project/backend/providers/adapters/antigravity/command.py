@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from providers.adapters.antigravity.models import normalize_model_name
+
 WRITE_TOOLS: frozenset[str] = frozenset(
     {
         "edit_file",
@@ -53,6 +55,7 @@ class AntigravityCommandBuilder:
         skip_permissions: bool,
         extra_args: list[str],
         mode: Any,
+        model: str | None = None,
     ) -> list[str]:
         """Construct the complete CLI argument list for the `agy` process."""
         import sys
@@ -69,6 +72,10 @@ class AntigravityCommandBuilder:
             ]
         else:
             cmd = [executable, "-p", final_prompt, "--output-format", "stream-json"]
+
+        normalized_model = normalize_model_name(model)
+        if normalized_model:
+            cmd.extend(["--model", normalized_model])
 
         if skip_permissions:
             cmd.append("--dangerously-skip-permissions")
@@ -100,7 +107,7 @@ class AntigravityCommandBuilder:
                 ):
                     i += 1
                     continue
-                if arg in ("--mode", "--effort") and arg in cmd:
+                if arg in ("--mode", "--effort", "--model") and arg in cmd:
                     i += 2
                     continue
                 cmd.append(arg)

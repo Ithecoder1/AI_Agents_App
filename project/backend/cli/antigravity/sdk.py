@@ -36,7 +36,7 @@ def configure_sdk_capabilities(
 
 def create_sdk_agent_config(
     target_tools: set[str],
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-4-neon-high",
 ) -> Any:
     """Create LocalAgentConfig with filtered capabilities."""
     try:

@@ -14,7 +14,8 @@ Adapters MUST translate native failures into these types.
 
 from __future__ import annotations
 
-from typing import ClassVar
+from collections.abc import Mapping
+from typing import Any, ClassVar
 
 
 class VibeError(Exception):
@@ -48,7 +49,7 @@ class ConflictError(VibeError):
 class ErrorInfo:
     """Serializable, immutable description of a failure (stored on results/attempts)."""
 
-    __slots__ = ("code", "message", "retry_after", "retryable")
+    __slots__ = ("code", "details", "message", "retry_after", "retryable")
 
     def __init__(
         self,
@@ -57,19 +58,24 @@ class ErrorInfo:
         *,
         retryable: bool = False,
         retry_after: float | None = None,
+        details: Mapping[str, Any] | None = None,
     ) -> None:
         self.code = code
         self.message = message
         self.retryable = retryable
         self.retry_after = retry_after
+        self.details: dict[str, Any] | None = dict(details) if details else None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "code": self.code,
             "message": self.message,
             "retryable": self.retryable,
             "retry_after": self.retry_after,
         }
+        if self.details:
+            out["details"] = dict(self.details)
+        return out
 
     def __repr__(self) -> str:
         return f"ErrorInfo(code={self.code!r}, message={self.message!r})"
@@ -94,15 +100,21 @@ class ProviderError(VibeError):
         *,
         provider_id: str | None = None,
         retry_after: float | None = None,
+        details: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(message or self.code)
         self.message = message or self.code
         self.provider_id = provider_id
         self.retry_after = retry_after
+        self.details: dict[str, Any] | None = dict(details) if details else None
 
     def to_info(self) -> ErrorInfo:
         return ErrorInfo(
-            self.code, self.message, retryable=self.retryable, retry_after=self.retry_after
+            self.code,
+            self.message,
+            retryable=self.retryable,
+            retry_after=self.retry_after,
+            details=self.details,
         )
 
 

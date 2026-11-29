@@ -101,7 +101,9 @@ def _extract_stdin_prompts(written: list[bytes]) -> list[str]:
     for raw_line in joined.splitlines():
         if raw_line.strip():
             payload = json.loads(raw_line)
-            prompts.append(str(payload["prompt"]))
+            assert payload["event"] == "user"
+            assert isinstance(payload["message"], dict)
+            prompts.append(str(payload["message"]["content"]))
     return prompts
 
 
@@ -132,7 +134,15 @@ while True:
     if not raw:
         continue
     msg = json.loads(raw)
-    prompt = str(msg.get("prompt", ""))
+    inner_msg = msg.get("message")
+    if msg.get("event") != "user" or not isinstance(inner_msg, dict) or "content" not in inner_msg:
+        err_text = "invalid input schema: missing field 'event'=='user' or 'message.content'"
+        sys.stdout.write(
+            json.dumps({"event": "error", "error": err_text}) + "\n"
+        )
+        sys.stdout.flush()
+        sys.exit(1)
+    prompt = str(inner_msg["content"])
     turn += 1
     history.append(prompt)
 
@@ -1077,8 +1087,48 @@ async def test_ndjson_result_error_classified_as_invalid_request() -> None:
 
     with (
         patch("asyncio.create_subprocess_exec", return_value=mock_process),
-        pytest.raises(InvalidRequestError, match="conflicts with --effort=low"),
+        pytest.raises(InvalidRequestError, match="conflicts with --effort=low") as exc_info,
     ):
         _ = [e async for e in provider.stream_execute(task)]
 
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["troubleshooting_hints"]
+    assert exc_info.value.details["executed_command"]
+    assert exc_info.value.details["stdin_payload"]
+    await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ndjson_protocol_error_event_attaches_troubleshooting_details() -> None:
+    """Protocol/schema errors from agy emit InvalidRequestError with troubleshoot diagnostics."""
+    provider = _make_provider(executable="agy")
+    task = running_task(user="hello")
+
+    mock_process, written = _make_mock_process(
+        [
+            b'{"event":"error","error":"missing field \'event\' in stream-json input"}\n',
+        ],
+        returncode=None,
+        exit_code=1,
+    )
+
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_process),
+        pytest.raises(InvalidRequestError, match="missing field 'event'") as exc_info,
+    ):
+        _ = [e async for e in provider.stream_execute(task)]
+
+    # Verify the stdin envelope actually sent the valid user event schema
+    sent = json.loads(b"".join(written).decode("utf-8").strip())
+    assert sent["event"] == "user"
+    assert isinstance(sent["message"], dict)
+    assert "hello" in sent["message"]["content"]
+
+    info = exc_info.value.to_info().to_dict()
+    assert info["code"] == "invalid_request"
+    details = info["details"]
+    assert isinstance(details, dict)
+    assert details["exit_code"] == 1
+    assert '"event": "user"' in str(details["stdin_payload"])
+    assert any('{"event": "user"' in hint for hint in details["troubleshooting_hints"])
     await provider.aclose()

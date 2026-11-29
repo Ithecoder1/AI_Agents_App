@@ -295,6 +295,27 @@ class AntigravityStreamParser:
                 )
             return LineParseResult(events=tuple(events), turn_complete=True, is_error=is_err)
 
+        if event_name == "error":
+            raw_err = payload.get("error")
+            if isinstance(raw_err, dict):
+                err_msg = str(raw_err.get("message") or raw_err.get("error") or json.dumps(raw_err))
+            elif isinstance(raw_err, str) and raw_err.strip():
+                err_msg = raw_err.strip()
+            else:
+                err_msg = str(payload.get("message") or json.dumps(payload))
+            state.has_error = True
+            if error_sink is not None and err_msg.strip():
+                error_sink.append(err_msg.strip())
+            events.append(
+                self._event(
+                    task,
+                    EventType.ERROR,
+                    error=err_msg,
+                    raw_payload=payload,
+                )
+            )
+            return LineParseResult(events=tuple(events), turn_complete=True, is_error=True)
+
         if event_name in ("done", "turn_completed"):
             finish = payload.get("finish_reason")
             if isinstance(finish, str) and finish:

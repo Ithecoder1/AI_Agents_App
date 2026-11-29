@@ -510,6 +510,10 @@ class ChatTurnService:
             else:
                 terminal["code"] = (error or {}).get("code", status)
                 terminal["message"] = (error or {}).get("message", "Response was stopped")
+                if error:
+                    terminal["error"] = error
+                    if error.get("details"):
+                        terminal["details"] = error["details"]
                 event = StreamEvent.create(
                     active.task.id, active.task.attempt, EventType.ERROR, **terminal
                 )

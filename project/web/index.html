@@ -1,18 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vibe Forge — Multi-Provider Agent Execution Engine &amp; Chat Studio</title>
-  <meta name="description" content="Author vibe-coding prompts and execute multi-turn agent conversations across LLM backends with SQLite session history, live streaming telemetry, and per-message inspection." />
-  
+  <meta name="description"
+    content="Author vibe-coding prompts and execute multi-turn agent conversations across LLM backends with SQLite session history, live streaming telemetry, and per-message inspection." />
+
   <!-- Typography: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet" />
+
   <link rel="stylesheet" href="/assets/css/style.css?v=3" />
+  <link rel="stylesheet" href="/assets/css/style.css?v=4" />
 </head>
+
 <body>
 
   <!-- App Header -->
@@ -20,7 +26,8 @@
     <div class="brand-wrapper" id="brand-wrapper">
       <div class="brand-icon" id="brand-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24">
-          <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="#fff" stroke-width="2" fill="none"
+            stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </div>
       <div class="brand-title-group" id="brand-title-group">
@@ -50,7 +57,18 @@
       </div>
     </div>
     <div class="workspace-actions">
-      <button type="button" class="btn-workspace-info" id="btn-toggle-ws-drawer" title="Inspect Active Project Context &amp; Files">
+      <button type="button" class="btn-workspace-info btn-errors-drawer" id="btn-toggle-errors-drawer"
+        title="Inspect Execution Errors &amp; Troubleshooting Diagnostics">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <span>Errors / Troubleshoot</span>
+        <span class="error-count-badge" id="errors-count-badge">0</span>
+      </button>
+      <button type="button" class="btn-workspace-info" id="btn-toggle-ws-drawer"
+        title="Inspect Active Project Context &amp; Files">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
           <polyline points="14 2 14 8 20 8"></polyline>
@@ -148,7 +166,8 @@
 
         <!-- Live Session Metrics -->
         <div class="telemetry-right" id="telemetry-right">
-          <div class="metric-pill" id="metric-pill-tokens" title="Session Tokens (Total · Prompt · Completion · Reasoning)">
+          <div class="metric-pill" id="metric-pill-tokens"
+            title="Session Tokens (Total · Prompt · Completion · Reasoning)">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
             </svg>
@@ -175,7 +194,8 @@
           <div class="chat-welcome" id="chat-welcome">
             <div class="welcome-icon">⚡</div>
             <h3>Vibe Forge Multi-Turn Chat Studio</h3>
-            <p>Every message turn maintains full workspace sandboxing, prompt token economy, structured reasoning, and per-message inspection.</p>
+            <p>Every message turn maintains full workspace sandboxing, prompt token economy, structured reasoning, and
+              per-message inspection.</p>
             <div class="quick-preset-cards" id="quick-preset-cards">
               <button type="button" class="quick-card preset-btn" data-preset="refactor">
                 <div class="qc-title">⚡ Refactor Pool</div>
@@ -201,7 +221,8 @@
         <div class="system-instructions-drawer collapsed" id="system-instructions-drawer">
           <div class="drawer-header" id="drawer-header-system">
             <button type="button" class="btn-toggle-drawer" id="btn-toggle-system" aria-expanded="false">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="arrow-icon">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                class="arrow-icon">
                 <polyline points="9 18 15 12 9 6"></polyline>
               </svg>
               <span>System Persona &amp; Constraints</span>
@@ -209,20 +230,17 @@
             </button>
           </div>
           <div class="drawer-content" id="drawer-content-system">
-            <textarea class="custom-textarea system-textarea" id="system-prompt-input" rows="2" placeholder="Define the agent persona, domain boundaries, and explicit negative constraints..."></textarea>
+            <textarea class="custom-textarea system-textarea" id="system-prompt-input" rows="2"
+              placeholder="Define the agent persona, domain boundaries, and explicit negative constraints..."></textarea>
           </div>
         </div>
 
         <!-- Composer Main Card -->
         <div class="composer-card" id="composer-card">
           <div class="composer-textarea-wrapper">
-            <textarea
-              class="composer-textarea"
-              id="user-prompt-input"
-              rows="2"
+            <textarea class="composer-textarea" id="user-prompt-input" rows="2"
               placeholder="Type your vibe prompt... (Enter to send, Shift+Enter for new line)"
-              aria-label="User Prompt"
-            ></textarea>
+              aria-label="User Prompt"></textarea>
           </div>
 
           <!-- Bottom Control Bar -->
@@ -235,14 +253,16 @@
                 <span class="linter-sep">·</span>
                 <span id="token-estimate-badge">~18 tokens</span>
               </div>
-              <label class="approval-toggle-label" title="Pause for human approval after graph planning before running heavy tasks">
+              <label class="approval-toggle-label"
+                title="Pause for human approval after graph planning before running heavy tasks">
                 <input type="checkbox" id="require-approval-check" checked />
                 <span>Require Approval</span>
               </label>
             </div>
 
             <div class="composer-actions-right">
-              <button type="button" class="btn-stop-stream" id="btn-stop" style="display:none;" title="Cancel Active Turn">
+              <button type="button" class="btn-stop-stream" id="btn-stop" style="display:none;"
+                title="Cancel Active Turn">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
                   <rect x="4" y="4" width="16" height="16" rx="2"></rect>
                 </svg>
@@ -295,7 +315,8 @@
       <div class="drawer-section">
         <h4 class="drawer-section-title">Context Files &amp; Documentation</h4>
         <div class="inspector-chips" id="inspector-context-chips"></div>
-        <pre class="inspector-pre" id="inspector-doc-preview" style="max-height:160px; font-size:11px; margin-top:8px;">Select a file above to preview context...</pre>
+        <pre class="inspector-pre" id="inspector-doc-preview"
+          style="max-height:160px; font-size:11px; margin-top:8px;">Select a file above to preview context...</pre>
       </div>
 
       <div class="drawer-section">
@@ -307,6 +328,38 @@
         <h4 class="drawer-section-title">Filtered Workspace Tree</h4>
         <pre class="inspector-pre tree-pre" id="inspector-tree-view">Loading tree...</pre>
       </div>
+    </div>
+  </aside>
+
+  <!-- Errors & Troubleshoot Diagnostics Drawer (Right Slide-over) -->
+  <aside class="ws-drawer errors-drawer" id="errors-drawer" aria-hidden="true"
+    aria-label="Errors and Troubleshoot Panel">
+    <div class="ws-drawer-header errors-drawer-header">
+      <div class="ws-drawer-title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <span>Errors &amp; Troubleshoot</span>
+      </div>
+      <div class="errors-drawer-actions">
+        <button type="button" class="btn-troubleshoot-mini" id="btn-copy-all-errors"
+          title="Copy all diagnostics as JSON">Copy JSON</button>
+        <button type="button" class="btn-troubleshoot-mini" id="btn-clear-errors"
+          title="Clear runtime errors list">Clear</button>
+        <button type="button" class="btn-close-drawer" id="btn-close-errors-drawer"
+          aria-label="Close errors panel">&times;</button>
+      </div>
+    </div>
+    <div class="ws-drawer-body" id="errors-drawer-body">
+      <div class="errors-empty-state" id="errors-empty-state">
+        <div class="errors-empty-icon">✓</div>
+        <div class="errors-empty-title">No execution errors recorded</div>
+        <p class="errors-empty-desc">Process crashes, NDJSON schema mismatches, CLI flag conflicts, and provider errors
+          will appear here with diagnostic payloads and troubleshooting steps.</p>
+      </div>
+      <div class="errors-list" id="errors-list"></div>
     </div>
   </aside>
 
@@ -324,14 +377,16 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          Point Vibe Forge to any target codebase on this machine. The engine will discover/synthesize the manifest, sandbox tool executions strictly to its root, and inject its architecture into the agent context.
+          Point Vibe Forge to any target codebase on this machine. The engine will discover/synthesize the manifest,
+          sandbox tool executions strictly to its root, and inject its architecture into the agent context.
         </p>
         <div class="form-group">
           <label class="form-label" for="ws-input-path">
             <span>Directory Path</span>
             <span class="required" style="color:var(--accent-rose);">*</span>
           </label>
-          <input type="text" class="custom-input" id="ws-input-path" placeholder="e.g. C:\Dev\llm playground or relative/path" />
+          <input type="text" class="custom-input" id="ws-input-path"
+            placeholder="e.g. C:\Dev\llm playground or relative/path" />
         </div>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
           <div class="form-group">
@@ -351,9 +406,12 @@
         </div>
         <div class="form-checkbox" style="display:flex; align-items:center; gap:8px; margin-top:8px;">
           <input type="checkbox" id="ws-input-persist" checked />
-          <label for="ws-input-persist" style="font-size:12px; color:#cbd5e1;">Persist <code>.vibe/manifest.yaml</code> if project has no manifest</label>
+          <label for="ws-input-persist" style="font-size:12px; color:#cbd5e1;">Persist <code>.vibe/manifest.yaml</code>
+            if project has no manifest</label>
         </div>
-        <div class="modal-error" id="modal-error" style="display:none; color:var(--accent-rose); font-size:12px; margin-top:10px; padding:8px; background:rgba(244,63,94,0.1); border-radius:6px; border:1px solid rgba(244,63,94,0.2);"></div>
+        <div class="modal-error" id="modal-error"
+          style="display:none; color:var(--accent-rose); font-size:12px; margin-top:10px; padding:8px; background:rgba(244,63,94,0.1); border-radius:6px; border:1px solid rgba(244,63,94,0.2);">
+        </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn-secondary" id="btn-cancel-modal">Cancel</button>
@@ -366,5 +424,8 @@
 
   <script src="/assets/js/mermaid.min.js?v=3"></script>
   <script src="/assets/js/app.js?v=3"></script>
+  <script src="/assets/js/mermaid.min.js?v=4"></script>
+  <script src="/assets/js/app.js?v=4"></script>
 </body>
+
 </html>

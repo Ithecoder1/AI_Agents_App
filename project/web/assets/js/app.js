@@ -37,6 +37,8 @@
 
     // Workspace Navigation & Actions
     workspaceTabs: document.getElementById('workspace-tabs'),
+    btnToggleErrorsDrawer: document.getElementById('btn-toggle-errors-drawer'),
+    errorsCountBadge: document.getElementById('errors-count-badge'),
     btnToggleWsDrawer: document.getElementById('btn-toggle-ws-drawer'),
     btnAddWorkspace: document.getElementById('btn-add-workspace'),
 
@@ -84,6 +86,14 @@
     inspectorDocPreview: document.getElementById('inspector-doc-preview'),
     inspectorTreeView: document.getElementById('inspector-tree-view'),
 
+    // Errors & Troubleshoot Drawer
+    errorsDrawer: document.getElementById('errors-drawer'),
+    btnCloseErrorsDrawer: document.getElementById('btn-close-errors-drawer'),
+    btnCopyAllErrors: document.getElementById('btn-copy-all-errors'),
+    btnClearErrors: document.getElementById('btn-clear-errors'),
+    errorsEmptyState: document.getElementById('errors-empty-state'),
+    errorsList: document.getElementById('errors-list'),
+
     // Modal: Register Workspace
     modalAddWorkspace: document.getElementById('modal-add-workspace'),
     btnCloseModal: document.getElementById('btn-close-modal'),
@@ -107,6 +117,7 @@
   let activeWebSocket = null;
   let activeStreamMessageId = null;
   let lintDebounceTimer = null;
+  let sessionErrorsLog = []; // captured error entries for Errors & Troubleshoot drawer
 
   // Quick prompt presets
   const PRESETS = {
@@ -604,6 +615,7 @@
 
     if (messages.length === 0) {
       el.messagesInner.appendChild(el.chatWelcome);
+      syncSessionErrorsFromMessages();
       return;
     }
 
@@ -612,6 +624,7 @@
       el.messagesInner.appendChild(turnDiv);
     });
 
+    syncSessionErrorsFromMessages();
     scrollToBottom();
   }
 
@@ -1002,7 +1015,7 @@
 
     const errInfo = extractMessageError(meta, status);
     const errorBannerHtml = errInfo
-      ? buildErrorBannerHtml(msg.id, errInfo.code, errInfo.message)
+      ? buildErrorBannerHtml(msg.id, errInfo.code, errInfo.message, errInfo.details)
       : '';
 
     turnDiv.innerHTML = `
@@ -1058,6 +1071,9 @@
       });
     });
 
+    // Attach troubleshoot box action handlers
+    attachTroubleshootHandlers(turnDiv);
+
     // If message has persisted workflow Mermaid diagram, render it
     const persistedMermaid = runInfo.mermaid_code || meta.mermaid_code || (meta.extensions && meta.extensions.mermaid_code);
     if (persistedMermaid) {
@@ -1074,42 +1090,399 @@
   }
 
   function extractMessageError(meta, status) {
-    const raw = (meta && (meta.error || (meta.extensions && meta.extensions.error))) || null;
+    const ext = (meta && meta.extensions) || {};
+    const raw = (meta && (meta.error || ext.error)) || null;
+    const executedCmd =
+      (meta && (meta.executed_command || ext.executed_command || (meta.full_context_payload && meta.full_context_payload.executed_command))) ||
+      (ext.full_context_payload && ext.full_context_payload.executed_command) ||
+      null;
+    const baseDetails = {
+      provider_id: ext.provider_id || (activeSessionData && activeSessionData.provider_id) || null,
+      model: ext.model || (activeSessionData && activeSessionData.model_name) || null,
+      executed_command: executedCmd,
+      raw_events: ext.raw_events || (meta && meta.raw_events) || null,
+    };
+
     if (raw && typeof raw === 'object') {
+      const mergedDetails = { ...baseDetails, ...(raw.details || {}) };
+      if (!mergedDetails.executed_command && executedCmd) {
+        mergedDetails.executed_command = executedCmd;
+      }
       return {
         code: raw.code || '',
         message: raw.message || 'The prompt failed to execute.',
+        retryable: Boolean(raw.retryable),
+        details: mergedDetails,
       };
     }
     if (typeof raw === 'string' && raw.trim()) {
-      return { code: '', message: raw.trim() };
+      return { code: '', message: raw.trim(), retryable: false, details: baseDetails };
     }
     if (status === 'error') {
-      return { code: 'error', message: 'The prompt failed to execute.' };
+      return { code: 'error', message: 'The prompt failed to execute.', retryable: false, details: baseDetails };
     }
     return null;
   }
 
-  function buildErrorBannerHtml(messageId, errCode, errMessage) {
+  function classifyErrorTroubleshoot(errCode, errMessage, details = {}) {
+    const code = String(errCode || '').toLowerCase();
+    const msg = String(errMessage || '');
+    const stderr = String(details.stderr || '');
+    const combined = `${code}\n${msg}\n${stderr}`.toLowerCase();
+
+    const backendHints = Array.isArray(details.troubleshooting_hints)
+      ? details.troubleshooting_hints.filter(h => typeof h === 'string' && h.trim())
+      : [];
+
+    let category = 'Execution Failed';
+    let icon = '✕';
+    const fallbackHints = [];
+
+    const isProtocolSchema =
+      (combined.includes('missing field') ||
+        combined.includes('invalid json') ||
+        combined.includes('schema') ||
+        combined.includes('unmarshal') ||
+        combined.includes('deserialize') ||
+        combined.includes('unknown event') ||
+        combined.includes('invalid input') ||
+        (combined.includes('event') && (combined.includes('missing') || combined.includes('expected') || combined.includes('required'))));
+
+    if (isProtocolSchema) {
+      category = 'NDJSON Protocol / Schema Error';
+      icon = '⚠';
+      fallbackHints.push(
+        'Ensure each stdin turn follows the agy stream-json schema: {"event": "user", "message": {"content": "..."}}.',
+        'Run `agy --help` to confirm your installed CLI version supports `--input-format stream-json --output-format stream-json`.',
+        'Expand Technical Diagnostics below to inspect the exact Sent NDJSON Payload and Executed CLI Command.'
+      );
+    } else if (
+      code === 'provider_unavailable' ||
+      combined.includes('not found') ||
+      combined.includes('failed to start') ||
+      combined.includes('enoent')
+    ) {
+      category = 'Provider / Executable Unavailable';
+      icon = '⚠';
+      fallbackHints.push(
+        'Verify the `agy.exe` binary is installed and accessible in your PATH (or set `executable` in providers.yaml).',
+        'Avoid pointing `executable` to PowerShell (.ps1) wrappers on Windows; target `agy.exe` directly.'
+      );
+    } else if (
+      code === 'invalid_request' ||
+      combined.includes('conflicts with') ||
+      combined.includes('unknown flag') ||
+      combined.includes('invalid model') ||
+      combined.includes('invalid argument')
+    ) {
+      category = 'Invalid Request / CLI Flag Conflict';
+      icon = '⚠';
+      fallbackHints.push(
+        'Switch the Model selector to `default` or run `agy models` to verify valid model slugs.',
+        'Check for conflicting CLI flags in provider options or extra args (e.g. `--model` with `--effort`).'
+      );
+    } else if (
+      code === 'authentication_failed' ||
+      combined.includes('unauthorized') ||
+      combined.includes('permission denied') ||
+      combined.includes('401') ||
+      combined.includes('403')
+    ) {
+      category = 'Authentication / Permission Error';
+      icon = '🔒';
+      fallbackHints.push(
+        'Verify your Antigravity CLI login or provider API key environment variable.',
+        'Check workspace directory permissions and `skip_permissions` settings for headless execution.'
+      );
+    } else if (code === 'rate_limited' || combined.includes('429') || combined.includes('rate limit') || combined.includes('quota')) {
+      category = 'Rate Limit / Quota Exceeded';
+      icon = '⏳';
+      fallbackHints.push(
+        'Wait a few moments and retry the turn, or switch to a different model/provider.'
+      );
+    } else if (code === 'timeout' || combined.includes('timed out') || combined.includes('timeout')) {
+      category = 'Execution Timed Out';
+      icon = '⏱';
+      fallbackHints.push(
+        'Retry the turn or check if a subprocess tool call is waiting for interactive input.'
+      );
+    } else if (
+      combined.includes('subprocess') ||
+      combined.includes('exited with code') ||
+      combined.includes('terminated unexpectedly') ||
+      combined.includes('stdin closed') ||
+      combined.includes('broken pipe')
+    ) {
+      category = 'Subprocess Terminated Unexpectedly';
+      icon = '✕';
+      fallbackHints.push(
+        'Inspect the Stderr Output and Exit Code in Technical Diagnostics below.',
+        'Reproduce directly in terminal by running the Executed CLI Command and piping `{"event": "user", "message": {"content": "hello"}}`.',
+        'The failed worker process is purged automatically; sending a new turn spawns a fresh session worker.'
+      );
+    } else {
+      fallbackHints.push(
+        'Inspect the error message and Technical Diagnostics below.',
+        'Toggle JSON View in the message inspector to review the full raw event stream.'
+      );
+    }
+
+    return {
+      category,
+      icon,
+      hints: backendHints.length > 0 ? backendHints : fallbackHints,
+    };
+  }
+
+  const troubleshootDiagnosticsCache = {};
+
+  function buildErrorBannerHtml(messageId, errCode, errMessage, details = null, options = {}) {
+    const safeDetails = details && typeof details === 'object' ? details : {};
+    const diag = classifyErrorTroubleshoot(errCode, errMessage, safeDetails);
+    const key = String(options.cacheKey || messageId || `err-${Date.now()}`);
+    troubleshootDiagnosticsCache[key] = {
+      id: key,
+      code: errCode || 'error',
+      category: diag.category,
+      message: errMessage || 'The prompt failed to execute.',
+      hints: diag.hints,
+      details: safeDetails,
+      captured_at: options.timestamp || new Date().toISOString(),
+    };
+
     const safeCode = errCode ? `<span class="msg-error-code">${escapeHtml(String(errCode))}</span>` : '';
+    const exitPill =
+      safeDetails.exit_code !== undefined && safeDetails.exit_code !== null
+        ? `<span class="troubleshoot-exit-pill">exit ${escapeHtml(String(safeDetails.exit_code))}</span>`
+        : '';
     const safeMsg = escapeHtml(String(errMessage || 'The prompt failed to execute.'));
-    return `
-      <div class="msg-error-banner" id="msg-error-${escapeHtml(String(messageId))}" role="alert">
-        <div class="msg-error-header">
-          <span>✕ Execution Failed</span>
-          ${safeCode}
+    const hintsHtml = diag.hints
+      .map(
+        h => `<li><span class="troubleshoot-hint-bullet">→</span><span>${escapeHtml(h)}</span></li>`
+      )
+      .join('');
+
+    const techBlocks = [];
+    if (safeDetails.provider_id || safeDetails.model) {
+      techBlocks.push(`
+        <div>
+          <div class="troubleshoot-kv-label">Provider / Model</div>
+          <pre class="troubleshoot-code-block">${escapeHtml(`${safeDetails.provider_id || 'unknown'} · ${safeDetails.model || 'default'}`)}</pre>
         </div>
-        <div class="msg-error-text">${safeMsg}</div>
+      `);
+    }
+    if (safeDetails.executed_command) {
+      techBlocks.push(`
+        <div>
+          <div class="troubleshoot-kv-label">Executed CLI Command</div>
+          <pre class="troubleshoot-code-block">${escapeHtml(String(safeDetails.executed_command))}</pre>
+        </div>
+      `);
+    }
+    if (safeDetails.stdin_payload) {
+      techBlocks.push(`
+        <div>
+          <div class="troubleshoot-kv-label">Sent NDJSON Payload (stdin)</div>
+          <pre class="troubleshoot-code-block">${escapeHtml(String(safeDetails.stdin_payload))}</pre>
+        </div>
+      `);
+    }
+    if (safeDetails.stderr && String(safeDetails.stderr).trim() && String(safeDetails.stderr).trim() !== String(errMessage || '').trim()) {
+      techBlocks.push(`
+        <div>
+          <div class="troubleshoot-kv-label">Process Stderr</div>
+          <pre class="troubleshoot-code-block">${escapeHtml(String(safeDetails.stderr))}</pre>
+        </div>
+      `);
+    }
+
+    const techHtml = techBlocks.length
+      ? `
+        <details class="troubleshoot-details" ${options.openDetails ? 'open' : ''}>
+          <summary>Technical Diagnostics (${techBlocks.length} field${techBlocks.length === 1 ? '' : 's'})</summary>
+          <div class="troubleshoot-details-body">
+            ${techBlocks.join('')}
+          </div>
+        </details>
+      `
+      : '';
+
+    const openDrawerBtn = options.inDrawer
+      ? ''
+      : `<button type="button" class="btn-troubleshoot-mini btn-open-errors-drawer" title="Open Errors &amp; Troubleshoot Panel">Troubleshoot Panel</button>`;
+
+    const bannerIdAttr = options.inDrawer ? '' : `id="msg-error-${escapeHtml(String(messageId))}"`;
+
+    return `
+      <div class="msg-error-banner troubleshoot-box" ${bannerIdAttr} role="alert">
+        <div class="troubleshoot-header-row">
+          <div class="troubleshoot-header-left">
+            <span class="troubleshoot-title">${diag.icon} ${escapeHtml(diag.category)}</span>
+            ${safeCode}
+            ${exitPill}
+          </div>
+          <div class="troubleshoot-header-actions">
+            <button type="button" class="btn-troubleshoot-mini btn-copy-diag" data-diag-key="${escapeHtml(key)}" title="Copy error &amp; troubleshooting diagnostics JSON">Copy Diagnostics</button>
+            ${openDrawerBtn}
+          </div>
+        </div>
+        <div class="troubleshoot-raw-error">${safeMsg}</div>
+        <div class="troubleshoot-section">
+          <div class="troubleshoot-section-title">Troubleshoot Steps</div>
+          <ul class="troubleshoot-hints-list">${hintsHtml}</ul>
+        </div>
+        ${techHtml}
       </div>
     `;
   }
 
-  function renderLiveMessageError(msgElement, messageId, errCode, errMessage) {
+  function attachTroubleshootHandlers(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.btn-copy-diag').forEach(btn => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.diagKey;
+        const payload = troubleshootDiagnosticsCache[key] || {};
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+          const prev = btn.textContent;
+          btn.textContent = '✓ Copied';
+          setTimeout(() => {
+            btn.textContent = prev;
+          }, 1500);
+        } catch (e) {
+          console.warn('Clipboard copy failed:', e);
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('.btn-open-errors-drawer').forEach(btn => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        openErrorsDrawer();
+      });
+    });
+  }
+
+  function openErrorsDrawer() {
+    if (el.wsDrawer) el.wsDrawer.classList.remove('open');
+    if (el.errorsDrawer) {
+      el.errorsDrawer.classList.add('open');
+      el.errorsDrawer.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeErrorsDrawer() {
+    if (el.errorsDrawer) {
+      el.errorsDrawer.classList.remove('open');
+      el.errorsDrawer.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function recordSessionError(entry) {
+    if (!entry || !entry.message) return;
+    const id = String(entry.id || `err-${Date.now()}`);
+    const existingIdx = sessionErrorsLog.findIndex(item => item.id === id);
+    const normalized = {
+      id,
+      code: entry.code || 'error',
+      message: entry.message,
+      details: entry.details || {},
+      timestamp: entry.timestamp || new Date().toISOString(),
+    };
+    if (existingIdx >= 0) {
+      sessionErrorsLog[existingIdx] = normalized;
+    } else {
+      sessionErrorsLog.unshift(normalized);
+    }
+    if (sessionErrorsLog.length > 50) {
+      sessionErrorsLog = sessionErrorsLog.slice(0, 50);
+    }
+    renderErrorsDrawer();
+  }
+
+  function syncSessionErrorsFromMessages() {
+    const messages = activeSessionData?.messages || [];
+    const runtimeOnly = sessionErrorsLog.filter(e => String(e.id).startsWith('inline-') || String(e.id).startsWith('ws-'));
+    const fromSession = [];
+    messages.forEach(msg => {
+      if (msg.role !== 'assistant') return;
+      const meta = msg.metadata || {};
+      const rawStatus = msg.status || meta.extensions?.status || 'completed';
+      const status = rawStatus === 'complete' ? 'completed' : rawStatus;
+      const errInfo = extractMessageError(meta, status);
+      if (errInfo) {
+        fromSession.push({
+          id: msg.id,
+          code: errInfo.code || 'error',
+          message: errInfo.message,
+          details: errInfo.details || {},
+          timestamp: msg.created_at || new Date().toISOString(),
+        });
+      }
+    });
+    // Newest first
+    fromSession.reverse();
+    sessionErrorsLog = [...runtimeOnly, ...fromSession];
+    renderErrorsDrawer();
+  }
+
+  function renderErrorsDrawer() {
+    const count = sessionErrorsLog.length;
+    if (el.errorsCountBadge) {
+      el.errorsCountBadge.textContent = String(count);
+    }
+    if (el.btnToggleErrorsDrawer) {
+      el.btnToggleErrorsDrawer.classList.toggle('has-errors', count > 0);
+    }
+    if (!el.errorsList || !el.errorsEmptyState) return;
+
+    if (count === 0) {
+      el.errorsEmptyState.style.display = 'block';
+      el.errorsList.innerHTML = '';
+      return;
+    }
+
+    el.errorsEmptyState.style.display = 'none';
+    el.errorsList.innerHTML = sessionErrorsLog
+      .map((entry, idx) => {
+        const metaRow = `
+          <div class="errors-drawer-card-meta">
+            <span>#${count - idx} · ${escapeHtml(entry.details?.provider_id || 'provider')}</span>
+            <span>${escapeHtml(formatRelativeTime(entry.timestamp) || entry.timestamp)}</span>
+          </div>
+        `;
+        return `
+          <div class="errors-drawer-item">
+            ${metaRow}
+            ${buildErrorBannerHtml(entry.id, entry.code, entry.message, entry.details, {
+              inDrawer: true,
+              openDetails: idx === 0,
+              cacheKey: `drawer-${entry.id}`,
+              timestamp: entry.timestamp,
+            })}
+          </div>
+        `;
+      })
+      .join('');
+    attachTroubleshootHandlers(el.errorsList);
+  }
+
+  function renderLiveMessageError(msgElement, messageId, errCode, errMessage, details = null) {
+    recordSessionError({
+      id: messageId,
+      code: errCode,
+      message: errMessage,
+      details: details || {},
+      timestamp: new Date().toISOString(),
+    });
     if (!msgElement) return;
     const bubble = msgElement.querySelector('.msg-bubble');
     if (!bubble) return;
     const existing = document.getElementById(`msg-error-${messageId}`);
-    const html = buildErrorBannerHtml(messageId, errCode, errMessage);
+    const html = buildErrorBannerHtml(messageId, errCode, errMessage, details);
     if (existing) {
       existing.outerHTML = html;
     } else {
@@ -1120,6 +1493,7 @@
         bubble.insertAdjacentHTML('beforeend', html);
       }
     }
+    attachTroubleshootHandlers(bubble);
     scrollToBottom();
   }
 
@@ -1286,8 +1660,18 @@
     } catch (err) {
       console.error('Failed to start turn:', err);
       const errId = `inline-${Date.now()}`;
+      const inlineDetails = {
+        provider_id: providerId,
+        model: model || 'default',
+      };
+      recordSessionError({
+        id: errId,
+        code: 'request_error',
+        message: err.message || 'Failed to execute prompt.',
+        details: inlineDetails,
+      });
       const errCard = document.createElement('div');
-      errCard.className = 'msg-turn assistant';
+      errCard.className = 'message-turn assistant';
       errCard.innerHTML = `
         <div class="msg-avatar" title="Vibe Agent">⚡</div>
         <div class="msg-body-wrapper" style="width:100%;">
@@ -1296,11 +1680,12 @@
               <span class="msg-model-tag">${escapeHtml(model || providerId)}</span>
               <span class="msg-status-pill error">✕ Error</span>
             </div>
-            ${buildErrorBannerHtml(errId, 'request_error', err.message || 'Failed to execute prompt.')}
+            ${buildErrorBannerHtml(errId, 'request_error', err.message || 'Failed to execute prompt.', inlineDetails)}
           </div>
         </div>
       `;
-      el.messagesContainer.appendChild(errCard);
+      attachTroubleshootHandlers(errCard);
+      el.messagesInner.appendChild(errCard);
       scrollToBottom();
       el.btnExecute.style.display = 'inline-flex';
       el.btnStop.style.display = 'none';
@@ -1332,6 +1717,15 @@
 
     socket.onerror = (err) => {
       console.warn('Chat WebSocket error:', err);
+      recordSessionError({
+        id: `ws-${Date.now()}`,
+        code: 'websocket_error',
+        message: `WebSocket stream connection error on ${wsUrl}`,
+        details: {
+          provider_id: el.providerSelect ? el.providerSelect.value : null,
+          model: el.modelSelect ? el.modelSelect.value : null,
+        },
+      });
     };
 
     socket.onclose = () => {
@@ -1820,7 +2214,11 @@
         if (isFailed) {
           const errCode = data.code || (data.error && data.error.code) || 'error';
           const errMsg = data.message || (data.error && data.error.message) || 'The prompt failed to execute.';
-          renderLiveMessageError(msgElement, messageId, errCode, errMsg);
+          const errDetails = {
+            ...(data.details || (data.error && data.error.details) || {}),
+            ...(data.executed_command ? { executed_command: data.executed_command } : {}),
+          };
+          renderLiveMessageError(msgElement, messageId, errCode, errMsg, errDetails);
         }
       }
       el.btnExecute.style.display = 'inline-flex';
@@ -1839,6 +2237,16 @@
     } else if (type === 'error') {
       const errCode = data.code || (data.error && data.error.code) || 'error';
       const errMsg = data.message || (data.error && data.error.message) || 'The prompt failed to execute.';
+      const errDetails = {
+        ...(data.details || (data.error && data.error.details) || {}),
+        ...(data.executed_command ? { executed_command: data.executed_command } : {}),
+        ...(data.full_context_payload && data.full_context_payload.provider
+          ? {
+              provider_id: data.full_context_payload.provider.id,
+              model: data.full_context_payload.provider.model,
+            }
+          : {}),
+      };
       if (msgElement) {
         const pill = msgElement.querySelector('.msg-status-pill');
         if (pill) {
@@ -1855,7 +2263,14 @@
           wfBadge.className = 'workflow-header-badge cancelled';
           wfBadge.textContent = '✕ Error';
         }
-        renderLiveMessageError(msgElement, messageId, errCode, errMsg);
+        renderLiveMessageError(msgElement, messageId, errCode, errMsg, errDetails);
+      } else {
+        recordSessionError({
+          id: messageId,
+          code: errCode,
+          message: errMsg,
+          details: errDetails,
+        });
       }
       el.btnExecute.style.display = 'inline-flex';
       el.btnStop.style.display = 'none';
@@ -1957,13 +2372,47 @@
 
   // --- Event Listeners Setup ---
   function setupEventListeners() {
-    // Drawer toggle
+    // Drawer toggles
     el.btnToggleWsDrawer.addEventListener('click', () => {
+      closeErrorsDrawer();
       el.wsDrawer.classList.toggle('open');
     });
     el.btnCloseWsDrawer.addEventListener('click', () => {
       el.wsDrawer.classList.remove('open');
     });
+
+    if (el.btnToggleErrorsDrawer) {
+      el.btnToggleErrorsDrawer.addEventListener('click', () => {
+        if (el.errorsDrawer && el.errorsDrawer.classList.contains('open')) {
+          closeErrorsDrawer();
+        } else {
+          openErrorsDrawer();
+        }
+      });
+    }
+    if (el.btnCloseErrorsDrawer) {
+      el.btnCloseErrorsDrawer.addEventListener('click', closeErrorsDrawer);
+    }
+    if (el.btnClearErrors) {
+      el.btnClearErrors.addEventListener('click', () => {
+        sessionErrorsLog = [];
+        renderErrorsDrawer();
+      });
+    }
+    if (el.btnCopyAllErrors) {
+      el.btnCopyAllErrors.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(sessionErrorsLog, null, 2));
+          const prev = el.btnCopyAllErrors.textContent;
+          el.btnCopyAllErrors.textContent = '✓ Copied';
+          setTimeout(() => {
+            el.btnCopyAllErrors.textContent = prev;
+          }, 1500);
+        } catch (e) {
+          console.warn('Clipboard copy failed:', e);
+        }
+      });
+    }
 
     // Chat sessions sidebar
     el.btnNewChat.addEventListener('click', createNewChat);

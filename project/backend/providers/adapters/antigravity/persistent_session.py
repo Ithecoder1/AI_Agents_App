@@ -211,6 +211,19 @@ def _run_taskkill_sync(pid: int) -> None:
     )
 
 
+def build_user_turn_payload(prompt: str) -> dict[str, object]:
+    """Construct the ``agy`` stream-json NDJSON user turn envelope."""
+    return {
+        "event": "user",
+        "message": {"content": prompt},
+    }
+
+
+def format_user_turn_ndjson(prompt: str) -> str:
+    """Serialize one user prompt turn as an NDJSON line for ``agy --input-format stream-json``."""
+    return json.dumps(build_user_turn_payload(prompt), ensure_ascii=False) + "\n"
+
+
 def _default_event_factory(
     task: TaskIdentity, event_type: EventType, **data: object
 ) -> StreamEvent:
@@ -251,6 +264,7 @@ class AntigravityPersistentWorker:
         self._stderr_task: asyncio.Task[None] | None = None
         self._turn_stderr: deque[str] = deque(maxlen=200)
         self._last_returncode: int | None = None
+        self._last_stdin_payload: str | None = None
         self._cancelled_task_ids: set[str] = set()
         self._default_parser = AntigravityStreamParser(event_factory=_default_event_factory)
 
@@ -301,6 +315,11 @@ class AntigravityPersistentWorker:
         """Stderr output captured during the most recent turn."""
         return "".join(self._turn_stderr).strip()
 
+    @property
+    def last_stdin_payload(self) -> str | None:
+        """Last NDJSON input line sent to stdin (truncated for safe diagnostics)."""
+        return self._last_stdin_payload
+
     async def ensure_started(self) -> None:
         """Start the persistent ``agy`` subprocess if not already running."""
         if self._process is not None and self._process.returncode is None:
@@ -328,12 +347,28 @@ class AntigravityPersistentWorker:
                 raise ProviderUnavailableError(
                     f"Failed to start agy process ({self.executable}): {exc}",
                     provider_id=self._provider_id,
+                    details={
+                        "provider_id": self._provider_id,
+                        "executed_command": subprocess.list2cmdline(cmd),
+                        "troubleshooting_hints": [
+                            f"Verify the executable `{self.executable}` exists and is on PATH.",
+                            "On Windows, configure `executable` to point to native `agy.exe`.",
+                        ],
+                    },
                 ) from exc
             proc = _PopenProcessAdapter(popen, loop)
         except OSError as exc:
             raise ProviderUnavailableError(
                 f"Failed to start agy process ({self.executable}): {exc}",
                 provider_id=self._provider_id,
+                details={
+                    "provider_id": self._provider_id,
+                    "executed_command": subprocess.list2cmdline(cmd),
+                    "troubleshooting_hints": [
+                        f"Verify the executable `{self.executable}` exists and is on PATH.",
+                        "On Windows, configure `executable` to point to native `agy.exe`.",
+                    ],
+                },
             ) from exc
 
         self._process = proc
@@ -424,7 +459,13 @@ class AntigravityPersistentWorker:
             self._turn_stderr.clear()
             self._last_returncode = None
             state = TurnParseState()
-            payload = json.dumps({"prompt": prompt}) + "\n"
+            payload = format_user_turn_ndjson(prompt)
+            stripped_payload = payload.strip()
+            self._last_stdin_payload = (
+                stripped_payload[:2000] + "... [truncated]"
+                if len(stripped_payload) > 2000
+                else stripped_payload
+            )
 
             try:
                 try:

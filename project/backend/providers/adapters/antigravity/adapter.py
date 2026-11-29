@@ -198,11 +198,111 @@ class AntigravityProvider(BaseAgentRunner):
         self._workers[session_key] = worker
         return worker
 
+    def _build_troubleshooting_hints(
+        self,
+        err_lower: str,
+        *,
+        returncode: int,
+        executed_command: str | None = None,
+    ) -> list[str]:
+        """Produce actionable troubleshooting steps tailored to the observed failure."""
+        hints: list[str] = []
+        if any(
+            k in err_lower
+            for k in (
+                "missing field",
+                "invalid input",
+                "invalid json",
+                "schema",
+                "unknown event",
+                "unmarshal",
+                "deserialize",
+                "missing `event`",
+                "missing 'event'",
+                "event",
+            )
+        ) and any(
+            k in err_lower
+            for k in (
+                "field",
+                "json",
+                "schema",
+                "parse",
+                "decode",
+                "unmarshal",
+                "deserialize",
+                "invalid",
+                "missing",
+            )
+        ):
+            hints.append(
+                'Verify the agy stream-json stdin envelope matches {"event": "user", '
+                '"message": {"content": "..."}}.'
+            )
+            hints.append(
+                "Run `agy --help` to confirm your installed CLI version supports "
+                "`--input-format stream-json --output-format stream-json`."
+            )
+            hints.append(
+                "Inspect the Sent NDJSON Payload and Executed CLI Command below to check "
+                "for malformed JSON or unsupported event fields."
+            )
+        elif any(
+            k in err_lower
+            for k in (
+                "invalid argument",
+                "unknown flag",
+                "invalid model",
+                "conflicts with",
+                "not supported for model",
+            )
+        ):
+            hints.append(
+                "Switch the model selector back to `default` or run `agy models` to verify "
+                "supported model slugs."
+            )
+            hints.append(
+                "Check for conflicting CLI flags (for example `--model` combined with `--effort`)."
+            )
+        elif any(k in err_lower for k in ("unauthorized", "permission denied", "401", "403")):
+            hints.append("Re-authenticate the Antigravity CLI session or verify your credentials.")
+            hints.append(
+                "Confirm the workspace path is accessible and `skip_permissions` is configured "
+                "appropriately for headless runs."
+            )
+        elif "rate limit" in err_lower or "429" in err_lower or "quota" in err_lower:
+            hints.append("Wait briefly and retry the turn, or switch to another model/provider.")
+        elif "timeout" in err_lower or "timed out" in err_lower:
+            hints.append("Retry the turn or inspect whether a tool/network call stalled.")
+        else:
+            hints.append(
+                f"The persistent `agy` process exited unexpectedly (exit code {returncode}). "
+                "Check the Stderr output below for the root cause."
+            )
+            hints.append(
+                "Test the Executed CLI Command directly in a terminal and pipe "
+                '`{"event": "user", "message": {"content": "hello"}}` to stdin to reproduce.'
+            )
+            hints.append(
+                "The failed worker has been purged automatically; sending a new turn will spawn "
+                "a clean process."
+            )
+
+        if executed_command and "agy.ps1" in executed_command.lower():
+            hints.append(
+                "Detected a PowerShell (.ps1) wrapper; point `executable` to native `agy.exe` "
+                "to avoid stdio pipe buffering issues on Windows."
+            )
+        return hints
+
     def _classify_process_error(
         self,
         returncode: int,
         stderr_buffer: list[str],
         result_errors: list[str],
+        *,
+        executed_command: str | None = None,
+        stdin_payload: str | None = None,
     ) -> ProviderError:
         """Map CLI stderr and NDJSON result errors to typed ProviderError subclasses."""
         stderr_text = "".join(stderr_buffer).strip()
@@ -214,12 +314,31 @@ class AntigravityProvider(BaseAgentRunner):
             parts.append(stderr_text)
         err_text = "\n".join(parts).strip()
         err_lower = err_text.lower()
+
+        details: dict[str, Any] = {
+            "provider_id": self.config.id,
+            "exit_code": returncode,
+            "troubleshooting_hints": self._build_troubleshooting_hints(
+                err_lower,
+                returncode=returncode,
+                executed_command=executed_command,
+            ),
+        }
+        if stderr_text:
+            details["stderr"] = stderr_text
+        if result_errors:
+            details["result_errors"] = list(result_errors)
+        if executed_command:
+            details["executed_command"] = executed_command
+        if stdin_payload:
+            details["stdin_payload"] = stdin_payload
+
         if "rate limit" in err_lower or "429" in err_lower or "quota" in err_lower:
-            return RateLimitedError(err_text, provider_id=self.config.id)
+            return RateLimitedError(err_text, provider_id=self.config.id, details=details)
         if any(k in err_lower for k in ("unauthorized", "permission denied", "401", "403")):
-            return AuthenticationError(err_text, provider_id=self.config.id)
+            return AuthenticationError(err_text, provider_id=self.config.id, details=details)
         if "timeout" in err_lower or "timed out" in err_lower:
-            return ProviderTimeoutError(err_text, provider_id=self.config.id)
+            return ProviderTimeoutError(err_text, provider_id=self.config.id, details=details)
         if any(
             k in err_lower
             for k in (
@@ -228,12 +347,20 @@ class AntigravityProvider(BaseAgentRunner):
                 "invalid model",
                 "conflicts with",
                 "not supported for model",
+                "missing field",
+                "invalid input",
+                "invalid json",
+                "unknown event",
+                "schema",
+                "unmarshal",
+                "deserialize",
             )
         ):
-            return InvalidRequestError(err_text, provider_id=self.config.id)
+            return InvalidRequestError(err_text, provider_id=self.config.id, details=details)
         return TransientProviderError(
             f"agy subprocess exited with code {returncode}: {err_text}",
             provider_id=self.config.id,
+            details=details,
         )
 
     async def stream_execute(
@@ -392,7 +519,13 @@ class AntigravityProvider(BaseAgentRunner):
                 if returncode is None or returncode == 0:
                     returncode = 1
 
-                raise self._classify_process_error(returncode, stderr_buffer, result_errors)
+                raise self._classify_process_error(
+                    returncode,
+                    stderr_buffer,
+                    result_errors,
+                    executed_command=cmd_str,
+                    stdin_payload=worker.last_stdin_payload,
+                )
 
             if done_event is not None:
                 yield done_event

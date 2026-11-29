@@ -51,14 +51,18 @@ def test_web_static_assets_served(client: TestClient) -> None:
     html_res = client.get("/")
     assert html_res.status_code == 200
     assert "Vibe Forge" in html_res.text
+    assert "errors-drawer" in html_res.text
+    assert "btn-toggle-errors-drawer" in html_res.text
 
     css_res = client.get("/assets/css/style.css")
     assert css_res.status_code == 200
     assert "--bg-primary" in css_res.text
+    assert ".troubleshoot-box" in css_res.text
 
     js_res = client.get("/assets/js/app.js")
     assert js_res.status_code == 200
     assert "VIBE FORGE WEB CLIENT" in js_res.text
+    assert "classifyErrorTroubleshoot" in js_res.text
 
 
 def test_websocket_streaming_execution(client: TestClient) -> None:

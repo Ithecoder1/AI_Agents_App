@@ -1,7 +1,9 @@
 """Antigravity Headless Runner & Just-in-Time Tool Provider Adapter.
 
-Executes agent turns against local Antigravity (`agy` CLI / headless engine) with
-dynamic schema decoupling, lean session bootstrapping, and real-time semantic streaming.
+Executes multi-turn agent sessions against persistent local Antigravity (``agy``)
+subprocesses using piped NDJSON (``--input-format stream-json --output-format stream-json``),
+preserving in-memory session state across turns while enforcing strict IAgentProvider
+contract compliance.
 """
 
 from __future__ import annotations
@@ -9,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
-import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -23,7 +24,6 @@ from app.domain.errors import (
     InvalidRequestError,
     ProviderError,
     ProviderTimeoutError,
-    ProviderUnavailableError,
     RateLimitedError,
     TransientProviderError,
     ValidationError,
@@ -45,12 +45,13 @@ from providers.adapters.antigravity.models import (
     normalize_model_name,
     resolve_agy_executable,
 )
+from providers.adapters.antigravity.persistent_session import AntigravityPersistentWorker
 from providers.adapters.antigravity.stream import AntigravityStreamParser
 from providers.kit import BaseAgentRunner, ResolvedExecutionPlan
 
 
 class AntigravityProvider(BaseAgentRunner):
-    """Adapter executing agent sessions via local Antigravity CLI or SDK."""
+    """Adapter executing multi-turn agent sessions via persistent ``agy`` workers or SDK."""
 
     default_capabilities = ProviderCapabilities(
         streaming=True,
@@ -73,11 +74,13 @@ class AntigravityProvider(BaseAgentRunner):
         self._models_explicit = "models" in config.capabilities
         self._discovered_models: tuple[str, ...] | None = None
         self._models_fetched_at: float = 0.0
-        self._skip_permissions = bool(options.get("skip_permissions", False))
+        self._skip_permissions = bool(options.get("skip_permissions", True))
         self._allowed_workspaces = [
             Path(p).resolve() for p in options.get("allowed_workspaces", [])
         ]
-        self._running_processes: dict[str, Any] = {}
+        self._workers: dict[str, AntigravityPersistentWorker] = {}
+        self._active_tasks: dict[str, str] = {}
+        self._cancelled_tasks: set[str] = set()
         self._parser = AntigravityStreamParser(event_factory=self.event)
 
     @property
@@ -114,7 +117,7 @@ class AntigravityProvider(BaseAgentRunner):
         return self.capabilities.models
 
     async def health_check(self) -> HealthStatus:
-        """Verify presence of local `agy` executable or SDK readiness."""
+        """Verify presence of local ``agy`` executable or SDK readiness."""
         if self._mode == "sdk":
             return HealthStatus.up()
         resolved = self._resolve_executable()
@@ -126,17 +129,74 @@ class AntigravityProvider(BaseAgentRunner):
         )
 
     async def cancel(self, task_id: str) -> None:
-        """Cancel running agent subprocess."""
-        proc = self._running_processes.get(task_id)
-        if proc and proc.returncode is None:
-            try:
-                proc.terminate()
-                if hasattr(proc, "wait") and asyncio.iscoroutinefunction(proc.wait):
-                    await asyncio.wait_for(proc.wait(), timeout=3.0)
-                else:
-                    await asyncio.to_thread(proc.wait, timeout=3.0)
-            except (TimeoutError, OSError, Exception):
-                proc.kill()
+        """Cancel a running task by terminating and purging its persistent session worker."""
+        session_key = self._active_tasks.get(task_id)
+        if session_key is None:
+            return
+        self._cancelled_tasks.add(task_id)
+        worker = self._workers.pop(session_key, None)
+        if worker is not None:
+            await worker.cancel_task(task_id)
+
+    async def aclose(self) -> None:
+        """Gracefully shut down all active persistent session workers."""
+        workers = list(self._workers.values())
+        self._workers.clear()
+        self._active_tasks.clear()
+        self._cancelled_tasks.clear()
+        if workers:
+            await asyncio.gather(*(w.aclose() for w in workers), return_exceptions=True)
+
+    def _resolve_session_key(self, task: ExecutionTask, target_cwd: Path) -> str:
+        """Derive a stable session/workspace key for scoping persistent workers."""
+        extra = task.params.extra
+        for key in ("session_id", "conversation_id", "project_id", "workspace_id"):
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+
+        fcp = extra.get("full_context_payload")
+        if isinstance(fcp, dict):
+            ws = fcp.get("workspace")
+            if isinstance(ws, dict):
+                ws_id = ws.get("id")
+                if isinstance(ws_id, str) and ws_id.strip():
+                    return ws_id.strip()
+
+        if task.workspace is not None:
+            project_id = getattr(task.workspace, "project_id", None)
+            if isinstance(project_id, str) and project_id.strip():
+                return project_id.strip()
+
+        return str(target_cwd)
+
+    async def _get_or_create_worker(
+        self,
+        session_key: str,
+        *,
+        executable: str,
+        workspace_dir: str,
+        skip_permissions: bool,
+        cmd: list[str],
+    ) -> AntigravityPersistentWorker:
+        """Return an existing compatible session worker or spawn a new one."""
+        cmd_tuple = tuple(cmd)
+        existing = self._workers.get(session_key)
+        if existing is not None:
+            if existing.command == cmd_tuple and existing.workspace_dir == workspace_dir:
+                return existing
+            self._workers.pop(session_key, None)
+            await existing.aclose()
+
+        worker = AntigravityPersistentWorker(
+            executable=executable,
+            workspace_dir=workspace_dir,
+            skip_permissions=skip_permissions,
+            provider_id=self.config.id,
+            command=cmd_tuple,
+        )
+        self._workers[session_key] = worker
+        return worker
 
     def _classify_process_error(
         self,
@@ -183,7 +243,7 @@ class AntigravityProvider(BaseAgentRunner):
         active_tools: list[ToolDescriptor] | tuple[ToolDescriptor, ...] | None = None,
         retrieval_policy: ToolRetrievalPolicy | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Execute prompt via `agy -p` subprocess, yielding real-time semantic StreamEvents."""
+        """Execute a prompt turn on a persistent ``agy`` worker, yielding semantic StreamEvents."""
         try:
             _system, turns = task.prompt_snapshot.render_messages()
             user_prompt = turns[-1].content if turns else ""
@@ -233,9 +293,8 @@ class AntigravityProvider(BaseAgentRunner):
         )
         skip_perm = self._skip_permissions or bool(task.params.extra.get("skip_permissions"))
 
-        cmd = AntigravityCommandBuilder.build_command(
+        cmd = AntigravityCommandBuilder.build_persistent_command(
             executable,
-            final_prompt,
             is_direct_qa=is_direct_qa,
             target_tools=target_tools,
             skip_permissions=skip_perm,
@@ -251,67 +310,94 @@ class AntigravityProvider(BaseAgentRunner):
             mode_label = f"whitelist_tools ({len(real_tools)})"
         else:
             mode_label = "full_toolkit (60-tools)"
-        cmd_str = subprocess.list2cmdline(cmd)
-        yield self.event(
-            task,
-            EventType.STATUS,
-            state="started",
-            provider=self.config.id,
-            model=selected_model or "default",
-            mode=mode_label,
-            workspace=str(target_cwd),
-            command=cmd_str,
-            executed_command=cmd_str,
+
+        session_key = self._resolve_session_key(task, target_cwd)
+        worker = await self._get_or_create_worker(
+            session_key,
+            executable=executable,
+            workspace_dir=str(target_cwd),
+            skip_permissions=skip_perm,
+            cmd=cmd,
         )
 
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                cwd=str(target_cwd),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except NotImplementedError:
-            # SelectorEventLoop on Windows (e.g. debugpy) does not support subprocesses.
-            # Seamlessly fallback to threaded subprocess.Popen
-            async for ev in self._stream_execute_popen(cmd, target_cwd, task):
-                yield ev
-            return
-        except OSError as exc:
-            raise ProviderUnavailableError(
-                f"Failed to start agy process ({executable}): {exc}",
-                provider_id=self.config.id,
-            ) from exc
-
-        self._running_processes[task.id] = process
-        stderr_buffer: list[str] = []
-
-        async def drain_stderr() -> None:
-            if process.stderr is not None:
-                async for err_line in process.stderr:
-                    stderr_buffer.append(err_line.decode("utf-8", errors="replace"))
-
-        stderr_task = asyncio.create_task(drain_stderr())
+        cmd_str = subprocess.list2cmdline(cmd)
+        self._active_tasks[task.id] = session_key
         result_errors: list[str] = []
+        unexpected_error: dict[str, Any] | None = None
+        done_event: StreamEvent | None = None
 
         try:
-            assert process.stdout is not None
-            async for ev in self._parser.parse_stream(
-                process.stdout, task, error_sink=result_errors
+            yield self.event(
+                task,
+                EventType.STATUS,
+                state="started",
+                provider=self.config.id,
+                model=selected_model or "default",
+                mode=mode_label,
+                workspace=str(target_cwd),
+                session_key=session_key,
+                command=cmd_str,
+                executed_command=cmd_str,
+            )
+
+            async for ev in worker.execute_turn(
+                final_prompt,
+                task.id,
+                attempt=task.attempt,
+                task=task,
+                parser=self._parser,
+                error_sink=result_errors,
             ):
+                if ev.type is EventType.ERROR:
+                    unexpected_error = dict(ev.data)
+                    break
+                if ev.type is EventType.DONE:
+                    done_event = ev
+                    continue
                 yield ev
 
-            await process.wait()
-            await stderr_task
-
-            if process.returncode != 0 or result_errors:
-                raise self._classify_process_error(
-                    process.returncode if process.returncode is not None else 1,
-                    stderr_buffer,
-                    result_errors,
+            if task.id in self._cancelled_tasks:
+                raise ExecutionCancelledError(
+                    "Execution cancelled by client", provider_id=self.config.id
                 )
 
-            yield self.event(task, EventType.DONE, finish_reason="stop")
+            if unexpected_error is not None or result_errors:
+                if not worker.is_alive and self._workers.get(session_key) is worker:
+                    self._workers.pop(session_key, None)
+
+                stderr_buffer: list[str] = []
+                if worker.last_stderr:
+                    stderr_buffer.append(worker.last_stderr)
+                if unexpected_error is not None:
+                    err_stderr = unexpected_error.get("stderr")
+                    if (
+                        isinstance(err_stderr, str)
+                        and err_stderr
+                        and err_stderr not in stderr_buffer
+                    ):
+                        stderr_buffer.append(err_stderr)
+                    err_msg = unexpected_error.get("error")
+                    if (
+                        isinstance(err_msg, str)
+                        and err_msg
+                        and not stderr_buffer
+                        and not result_errors
+                    ):
+                        result_errors.append(err_msg)
+
+                returncode = worker.last_returncode
+                if returncode is None and unexpected_error is not None:
+                    raw_rc = unexpected_error.get("returncode")
+                    returncode = int(raw_rc) if isinstance(raw_rc, int) else 1
+                if returncode is None or returncode == 0:
+                    returncode = 1
+
+                raise self._classify_process_error(returncode, stderr_buffer, result_errors)
+
+            if done_event is not None:
+                yield done_event
+            else:
+                yield self.event(task, EventType.DONE, finish_reason="stop")
 
         except asyncio.CancelledError:
             await self.cancel(task.id)
@@ -319,101 +405,8 @@ class AntigravityProvider(BaseAgentRunner):
                 "Execution cancelled by client", provider_id=self.config.id
             ) from None
         finally:
-            self._running_processes.pop(task.id, None)
-
-    async def _stream_execute_popen(
-        self,
-        cmd: list[str],
-        target_cwd: Path,
-        task: ExecutionTask,
-    ) -> AsyncIterator[StreamEvent]:
-        """Fallback streaming execution using Popen for loops without subprocess support."""
-        loop = asyncio.get_running_loop()
-        q: asyncio.Queue[tuple[str, bytes | None]] = asyncio.Queue()
-
-        try:
-            process = subprocess.Popen(  # noqa: ASYNC220
-                cmd,
-                cwd=str(target_cwd),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-        except OSError as exc:
-            raise ProviderUnavailableError(
-                f"Failed to start agy process ({cmd[0]}): {exc}",
-                provider_id=self.config.id,
-            ) from exc
-
-        self._running_processes[task.id] = process
-        stderr_buffer: list[str] = []
-
-        def read_stdout() -> None:
-            if process.stdout is not None:
-                for line in iter(process.stdout.readline, b""):
-                    loop.call_soon_threadsafe(q.put_nowait, ("stdout", line))
-                process.stdout.close()
-            loop.call_soon_threadsafe(q.put_nowait, ("stdout_eof", None))
-
-        def read_stderr() -> None:
-            if process.stderr is not None:
-                for line in iter(process.stderr.readline, b""):
-                    loop.call_soon_threadsafe(q.put_nowait, ("stderr", line))
-                process.stderr.close()
-            loop.call_soon_threadsafe(q.put_nowait, ("stderr_eof", None))
-
-        t_out = threading.Thread(target=read_stdout, daemon=True)
-        t_err = threading.Thread(target=read_stderr, daemon=True)
-        t_out.start()
-        t_err.start()
-
-        stdout_done = False
-        stderr_done = False
-
-        async def line_stream() -> AsyncIterator[bytes]:
-            nonlocal stdout_done, stderr_done
-            while not stdout_done:
-                tag, chunk = await q.get()
-                if tag == "stdout":
-                    if chunk is not None:
-                        yield chunk
-                elif tag == "stdout_eof":
-                    stdout_done = True
-                elif tag == "stderr":
-                    if chunk is not None:
-                        stderr_buffer.append(chunk.decode("utf-8", errors="replace"))
-                elif tag == "stderr_eof":
-                    stderr_done = True
-
-        result_errors: list[str] = []
-        try:
-            async for ev in self._parser.parse_stream(
-                line_stream(), task, error_sink=result_errors
-            ):
-                yield ev
-
-            ret = await asyncio.to_thread(process.wait)
-            while not stderr_done:
-                try:
-                    tag, chunk = await asyncio.wait_for(q.get(), timeout=0.5)
-                    if tag == "stderr" and chunk is not None:
-                        stderr_buffer.append(chunk.decode("utf-8", errors="replace"))
-                    elif tag == "stderr_eof":
-                        stderr_done = True
-                except (TimeoutError, asyncio.TimeoutError):
-                    break
-
-            if ret != 0 or result_errors:
-                raise self._classify_process_error(ret, stderr_buffer, result_errors)
-
-            yield self.event(task, EventType.DONE, finish_reason="stop")
-
-        except asyncio.CancelledError:
-            await self.cancel(task.id)
-            raise ExecutionCancelledError(
-                "Execution cancelled by client", provider_id=self.config.id
-            ) from None
-        finally:
-            self._running_processes.pop(task.id, None)
+            self._active_tasks.pop(task.id, None)
+            self._cancelled_tasks.discard(task.id)
 
     async def _stream_execute_sdk(
         self,

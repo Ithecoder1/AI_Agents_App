@@ -57,25 +57,67 @@ def normalize_model_name(model: object) -> str | None:
 
 def resolve_agy_executable(target: str = "agy") -> str:
     """Resolve absolute path to the native ``agy`` binary, prioritizing ``.exe`` over scripts."""
-    if sys.platform == "win32":
-        candidates = [
-            f"{target}.exe" if not target.lower().endswith(".exe") else target,
-            "agy.exe",
-            target,
-            "agy",
-        ]
-    else:
-        candidates = [target, "agy"]
+    target_path = Path(target)
+    target_is_agy = target_path.stem.lower() == "agy"
 
-    for cand in candidates:
-        resolved = shutil.which(cand)
-        if resolved:
-            res_path = Path(resolved).resolve()
-            if sys.platform == "win32" and res_path.suffix.lower() in (".cmd", ".bat"):
-                exe_cand = shutil.which(f"{res_path.stem}.exe") or shutil.which("agy.exe")
+    if sys.platform == "win32":
+        if target_path.is_file():
+            resolved_target = target_path.resolve()
+            suffix = resolved_target.suffix.lower()
+            if suffix == ".ps1":
+                for ext in (".exe", ".cmd", ".bat"):
+                    sibling = resolved_target.with_suffix(ext)
+                    if sibling.is_file():
+                        return str(sibling)
+                if target_is_agy:
+                    exe_cand = shutil.which("agy.exe")
+                    if exe_cand:
+                        return str(Path(exe_cand).resolve())
+            elif suffix in (".cmd", ".bat") and target_is_agy:
+                exe_cand = shutil.which("agy.exe")
                 if exe_cand:
                     return str(Path(exe_cand).resolve())
-            return str(res_path)
+            return str(resolved_target)
+
+        candidates = [
+            f"{target}.exe" if not target.lower().endswith(".exe") else target,
+            target,
+        ]
+        if target_is_agy:
+            candidates.extend(["agy.exe", "agy"])
+    else:
+        if target_path.is_file():
+            return str(target_path.resolve())
+        candidates = [target, "agy"] if target_is_agy else [target]
+
+    seen: set[str] = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        resolved = shutil.which(cand)
+        if not resolved:
+            continue
+        res_path = Path(resolved).resolve()
+        if sys.platform == "win32":
+            suffix = res_path.suffix.lower()
+            if suffix == ".ps1":
+                for ext in (".exe", ".cmd", ".bat"):
+                    sibling = res_path.with_suffix(ext)
+                    if sibling.is_file():
+                        return str(sibling)
+                if target_is_agy:
+                    exe_cand = shutil.which("agy.exe")
+                    if exe_cand:
+                        return str(Path(exe_cand).resolve())
+                continue
+            if suffix in (".cmd", ".bat"):
+                exe_cand = shutil.which(f"{res_path.stem}.exe") or (
+                    shutil.which("agy.exe") if target_is_agy else None
+                )
+                if exe_cand:
+                    return str(Path(exe_cand).resolve())
+        return str(res_path)
 
     return target
 

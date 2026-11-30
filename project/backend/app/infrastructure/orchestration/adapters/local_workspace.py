@@ -14,7 +14,18 @@ from app.domain.ports import TestRunResult
 
 _DEFAULT_EXTENSIONS: tuple[str, ...] = (".py", ".json", ".yaml", ".yml", ".md", ".txt")
 _IGNORED_DIRS: frozenset[str] = frozenset(
-    {".git", "__pycache__", ".venv", "venv", ".pytest_cache", "node_modules", ".mypy_cache"}
+    {
+        ".git",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".pytest_cache",
+        "node_modules",
+        ".mypy_cache",
+        ".ruff_cache",
+        "dist",
+        "build",
+    }
 )
 _NOISE_LINE_PREFIXES: tuple[str, ...] = (
     "============================= test session starts",
@@ -61,7 +72,12 @@ class WorkspaceFileManager:
     @staticmethod
     def _resolve_contained_path(target_dir: Path, rel_path: str) -> Path:
         candidate = Path(rel_path)
-        if not rel_path or candidate.is_absolute():
+        if (
+            not rel_path
+            or rel_path.startswith(("/", "\\"))
+            or candidate.is_absolute()
+            or bool(candidate.anchor)
+        ):
             raise ValueError(f"Absolute or empty path not allowed in workspace: {rel_path!r}")
         base = target_dir.resolve()
         resolved = (base / candidate).resolve()
@@ -121,6 +137,72 @@ class WorkspaceFileManager:
             rel_key = resolved.relative_to(base).as_posix()
             collected[rel_key] = resolved.read_text(encoding="utf-8", errors="replace")
         return collected
+
+    def get_filtered_tree(
+        self,
+        target_dir: Path,
+        *,
+        max_depth: int = 4,
+        max_entries: int = 200,
+    ) -> list[str]:
+        """Return bounded, sorted POSIX file paths excluding build/VCS noise directories."""
+        base = target_dir.resolve()
+        if not base.is_dir():
+            return []
+
+        depth_limit = max(1, max_depth)
+        entry_limit = max(1, max_entries)
+        entries: list[str] = []
+        for path in sorted(base.rglob("*")):
+            rel = path.relative_to(base)
+            if any(part in _IGNORED_DIRS for part in rel.parts):
+                continue
+            if len(rel.parts) > depth_limit:
+                continue
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if not resolved.is_relative_to(base):
+                continue
+            entries.append(rel.as_posix())
+            if len(entries) >= entry_limit:
+                break
+        return entries
+
+    def read_single_file(
+        self,
+        target_dir: Path,
+        rel_path: str,
+        *,
+        max_chars: int = 32_000,
+    ) -> str:
+        """Read a single workspace-contained UTF-8 file safely with length bounds."""
+        resolved = self._resolve_contained_path(target_dir, rel_path)
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Workspace file not found: {rel_path!r}")
+        content = resolved.read_text(encoding="utf-8", errors="replace")
+        if max_chars > 0 and len(content) > max_chars:
+            return content[:max_chars]
+        return content
+
+    def apply_diff_patch(
+        self,
+        target_dir: Path,
+        rel_path: str,
+        old_text: str,
+        new_text: str,
+    ) -> str:
+        """Atomically replace the first occurrence of ``old_text`` in a contained file."""
+        resolved = self._resolve_contained_path(target_dir, rel_path)
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Workspace file not found for patching: {rel_path!r}")
+        original = resolved.read_text(encoding="utf-8", errors="replace")
+        if old_text not in original:
+            raise ValueError(f"Patch target snippet not found in {rel_path!r}")
+        updated = original.replace(old_text, new_text, 1)
+        rel_posix = resolved.relative_to(target_dir.resolve()).as_posix()
+        self.write_files(target_dir, {rel_posix: updated})
+        return rel_posix
 
     def summarize_code(
         self,
@@ -303,6 +385,40 @@ class LocalCodeWorkspaceRunner:
     ) -> dict[str, str]:
         """Read workspace files matching ``extensions``."""
         return self._file_manager.read_files(target_dir, extensions=extensions)
+
+    def get_filtered_tree(
+        self,
+        target_dir: Path,
+        *,
+        max_depth: int = 4,
+        max_entries: int = 200,
+    ) -> list[str]:
+        """Return bounded filtered workspace file paths."""
+        return self._file_manager.get_filtered_tree(
+            target_dir,
+            max_depth=max_depth,
+            max_entries=max_entries,
+        )
+
+    def read_single_file(
+        self,
+        target_dir: Path,
+        rel_path: str,
+        *,
+        max_chars: int = 32_000,
+    ) -> str:
+        """Read a single workspace-contained file safely."""
+        return self._file_manager.read_single_file(target_dir, rel_path, max_chars=max_chars)
+
+    def apply_diff_patch(
+        self,
+        target_dir: Path,
+        rel_path: str,
+        old_text: str,
+        new_text: str,
+    ) -> str:
+        """Apply a targeted atomic patch to a workspace-contained file."""
+        return self._file_manager.apply_diff_patch(target_dir, rel_path, old_text, new_text)
 
     def summarize_code(
         self,

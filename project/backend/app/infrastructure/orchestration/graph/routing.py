@@ -6,6 +6,7 @@ from langgraph.graph import END
 
 from app.domain.graph_state import (
     INTENT_DIRECT_QA,
+    INTENT_ENGINEERING_PIPELINE,
     INTENT_FOCUSED_TOOL_TASK,
     STATUS_WAITING_APPROVAL,
     GraphState,
@@ -57,6 +58,9 @@ class MasterGraphRouter:
             "FOCUSED_TOOL_TASK",
         ):
             return "executor_node"
+
+        if intent == INTENT_ENGINEERING_PIPELINE:
+            return "subgraph_router_node"
 
         return "subgraph_router_node"
 

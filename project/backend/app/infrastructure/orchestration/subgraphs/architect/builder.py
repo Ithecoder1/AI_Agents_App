@@ -6,6 +6,11 @@ from typing import Any
 
 from langgraph.graph import END, StateGraph
 
+from app.domain.ports import ICodeWorkspaceRunner
+from app.infrastructure.orchestration.adapters.scoped_tools import (
+    ArchitectToolbox,
+    RoleToolFactory,
+)
 from app.infrastructure.orchestration.state import CompanyState, ExecutionLogManager
 from app.infrastructure.orchestration.subgraphs.architect.nodes import (
     BlueprintGeneratorNode,
@@ -15,6 +20,7 @@ from app.infrastructure.orchestration.subgraphs.architect.nodes import (
 from app.infrastructure.orchestration.subgraphs.architect.services import (
     BlueprintGeneratorService,
     BlueprintSchemaValidator,
+    ProjectDiscoveryService,
     RequirementsParserService,
 )
 from app.infrastructure.orchestration.subgraphs.base import BaseSubGraphBuilder
@@ -26,12 +32,29 @@ class ArchitectSubGraphBuilder(BaseSubGraphBuilder):
     def __init__(
         self,
         *,
+        workspace_runner: ICodeWorkspaceRunner | None = None,
+        architect_toolbox: ArchitectToolbox | None = None,
+        discovery_service: ProjectDiscoveryService | None = None,
         parser_service: RequirementsParserService | None = None,
         generator_service: BlueprintGeneratorService | None = None,
         validator_service: BlueprintSchemaValidator | None = None,
         log_manager: ExecutionLogManager | None = None,
     ) -> None:
+        self._workspace_runner = workspace_runner
         self._log_manager = log_manager if log_manager is not None else ExecutionLogManager()
+        self._architect_toolbox = (
+            architect_toolbox
+            if architect_toolbox is not None
+            else RoleToolFactory(workspace_runner).create_architect_toolbox()
+        )
+        self._discovery_service = (
+            discovery_service
+            if discovery_service is not None
+            else ProjectDiscoveryService(
+                self._architect_toolbox,
+                workspace_runner=workspace_runner,
+            )
+        )
         self._parser_service = (
             parser_service if parser_service is not None else RequirementsParserService()
         )
@@ -49,11 +72,24 @@ class ArchitectSubGraphBuilder(BaseSubGraphBuilder):
         self._blueprint_generator_node = BlueprintGeneratorNode(
             generator=self._generator_service,
             log_manager=self._log_manager,
+            architect_toolbox=self._architect_toolbox,
+            workspace_runner=self._workspace_runner,
+            discovery_service=self._discovery_service,
         )
         self._schema_validator_node = SchemaValidatorNode(
             validator=self._validator_service,
             log_manager=self._log_manager,
         )
+
+    @property
+    def architect_toolbox(self) -> ArchitectToolbox:
+        """Configured read-only ``ArchitectToolbox`` bound to this subgraph."""
+        return self._architect_toolbox
+
+    @property
+    def architect_node(self) -> BlueprintGeneratorNode:
+        """Configured Architect discovery and blueprint node instance."""
+        return self._blueprint_generator_node
 
     @property
     def requirements_parser_node(self) -> RequirementsParserNode:

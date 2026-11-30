@@ -1,14 +1,21 @@
-"""Triage Command node for intent classification, skill resolution, and JIT tool provisioning."""
+"""Zero-I/O Triage Command node for lightweight intent classification and gate routing."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar, Literal, NoReturn
 
 from app.application.tools.registry import DynamicToolRegistry
 from app.application.tools.retriever import ToolRetriever
 from app.application.triage import CascadingTriageService
-from app.domain.graph_state import PHASE_ARCHITECT, STATUS_RUNNING, GraphState
-from app.domain.ports import IProfileClassifier
+from app.domain.errors import ToolPermissionError
+from app.domain.graph_state import (
+    INTENT_DIRECT_QA,
+    INTENT_ENGINEERING_PIPELINE,
+    PHASE_ARCHITECT,
+    STATUS_RUNNING,
+    GraphState,
+)
+from app.domain.ports import ROLE_TRIAGE, IProfileClassifier
 from app.infrastructure.orchestration.state import (
     ExecutionLogManager,
     SkillRegistry,
@@ -19,7 +26,9 @@ from app.infrastructure.orchestration.subgraphs.base import BaseGraphNode
 
 
 class TriageNode(BaseGraphNode):
-    """Evaluates prompt intent, attaches modular skills, and provisions JIT tools."""
+    """Zero-I/O fast-gate router classifying prompt intent without touching the filesystem."""
+
+    ALLOWED_TOOLS: ClassVar[tuple[str, ...]] = ()
 
     def __init__(
         self,
@@ -30,6 +39,7 @@ class TriageNode(BaseGraphNode):
         tool_registry: DynamicToolRegistry | None = None,
         triage_service: CascadingTriageService | None = None,
         profile_resolver: TriageProfileResolver | None = None,
+        thin_gate: bool = False,
     ) -> None:
         self._profile_classifier = profile_classifier
         self._skill_registry = skill_registry
@@ -37,18 +47,84 @@ class TriageNode(BaseGraphNode):
         self._tool_registry = tool_registry
         self._triage_service = triage_service
         self._profile_resolver = profile_resolver
+        self._thin_gate = thin_gate
 
     @property
     def name(self) -> str:
         return "triage_node"
 
+    @property
+    def allowed_tools(self) -> tuple[str, ...]:
+        """Triage holds zero filesystem or execution tools under least privilege."""
+        return self.ALLOWED_TOOLS
+
+    @staticmethod
+    def resolve_operational_path(intent: str) -> Literal["DIRECT_QA", "ENGINEERING_PIPELINE"]:
+        """Collapse fine-grained intent into fast-gate ``DIRECT_QA`` vs ``ENGINEERING_PIPELINE``."""
+        return "DIRECT_QA" if intent == INTENT_DIRECT_QA else "ENGINEERING_PIPELINE"
+
+    def execute_tool(self, tool_name: str, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Reject any file or execution tool invocation attempted during Triage."""
+        raise ToolPermissionError(
+            role=ROLE_TRIAGE,
+            tool_name=tool_name,
+            reason="TriageNode is a zero-I/O fast gate and has no file or execution tools.",
+        )
+
+    def classify_prompt(self, user_prompt: str) -> dict[str, Any]:
+        """Classify solely from ``user_prompt`` into ``DIRECT_QA`` vs ``ENGINEERING_PIPELINE``."""
+        profile, _decision = self._profile_classifier.classify_intent_with_decision(
+            user_prompt.strip(),
+            triage_service=self._triage_service,
+        )
+        return {
+            "intent": self.resolve_operational_path(str(profile.intent)),
+            "target_files": [],
+            "status": STATUS_RUNNING,
+        }
+
+    @property
+    def allowed_tools(self) -> tuple[str, ...]:
+        """Triage holds zero filesystem or execution tools under least privilege."""
+        return self.ALLOWED_TOOLS
+
+    @staticmethod
+    def resolve_operational_path(intent: str) -> Literal["DIRECT_QA", "ENGINEERING_PIPELINE"]:
+        """Collapse fine-grained intent into fast-gate ``DIRECT_QA`` vs ``ENGINEERING_PIPELINE``."""
+        return (
+            "DIRECT_QA"
+            if intent == INTENT_DIRECT_QA
+            else "ENGINEERING_PIPELINE"
+        )
+
+    def execute_tool(self, tool_name: str, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Reject any file or execution tool invocation attempted during Triage."""
+        raise ToolPermissionError(
+            role=ROLE_TRIAGE,
+            tool_name=tool_name,
+            reason="TriageNode is a zero-I/O fast gate and has no file or execution tools.",
+        )
+
+    def classify_prompt(self, user_prompt: str) -> dict[str, Any]:
+        """Classify solely from ``user_prompt`` into ``DIRECT_QA`` vs ``ENGINEERING_PIPELINE``."""
+        profile, _decision = self._profile_classifier.classify_intent_with_decision(
+            user_prompt.strip(),
+            triage_service=self._triage_service,
+        )
+        return {
+            "intent": self.resolve_operational_path(str(profile.intent)),
+            "target_files": [],
+            "status": STATUS_RUNNING,
+        }
+
     def execute(self, state: GraphState) -> dict[str, Any]:
-        """Classify intent synchronously, resolve skills/tools, and record triage telemetry."""
+        """Classify intent strictly from prompt text without touching workspace files."""
         req = state.get("user_requirement", "").strip()
         profile, decision = self._profile_classifier.classify_intent_with_decision(
             req,
             triage_service=self._triage_service,
         )
+        operational_path = self.resolve_operational_path(str(profile.intent))
 
         skill_names = (
             self._profile_resolver.refine_profile_skills(profile, profile.intent)
@@ -68,7 +144,9 @@ class TriageNode(BaseGraphNode):
 
         active_tools_meta: list[dict[str, Any]] = []
         if (
-            self._tool_registry is not None
+            not self._thin_gate
+            and operational_path != INTENT_DIRECT_QA
+            and self._tool_registry is not None
             and profile.task_type != "DIRECT_QA"
             and not profile.tool_policy.is_tool_less
         ):
@@ -101,6 +179,21 @@ class TriageNode(BaseGraphNode):
         )
         snapshot_dict = snapshot.to_dict()
 
+        resolved_intent = (
+            (
+                INTENT_DIRECT_QA
+                if operational_path == INTENT_DIRECT_QA
+                else INTENT_ENGINEERING_PIPELINE
+            )
+            if self._thin_gate
+            else str(profile.intent)
+        )
+        resolved_task_type = (
+            ("DIRECT_QA" if operational_path == INTENT_DIRECT_QA else "FULL_PIPELINE")
+            if self._thin_gate
+            else str(profile.task_type)
+        )
+
         log_details = {**snapshot_dict, "active_tools_count": len(active_tools_meta)}
         log_details.pop("tools_count", None)
 
@@ -109,9 +202,10 @@ class TriageNode(BaseGraphNode):
             agent="ceo_triage",
             phase=PHASE_ARCHITECT,
             message=(
-                f"Triage: Classified intent='{profile.intent}' "
-                f"(task_type='{profile.task_type}', tier={decision.tier}, "
-                f"confidence={decision.confidence:.3f}, fast_path={profile.fast_path})."
+                f"Triage: Classified intent='{resolved_intent}' "
+                f"(path='{operational_path}', task_type='{resolved_task_type}', "
+                f"tier={decision.tier}, confidence={decision.confidence:.3f}, "
+                f"fast_path={profile.fast_path})."
             ),
             details=log_details,
         )
@@ -121,18 +215,19 @@ class TriageNode(BaseGraphNode):
 
         return {
             **working_state,
-            "intent": profile.intent,
-            "task_type": profile.task_type,
+            "intent": resolved_intent,
+            "task_type": resolved_task_type,
             "execution_profile": profile.to_dict(),
             "current_node": self.name,
             "status": STATUS_RUNNING,
+            "target_files": [],
             "active_tools": active_tools_meta,
             "subgraph_results": sub_results,
             "execution_logs": logs,
         }
 
     async def __call__(self, state: GraphState) -> dict[str, Any]:
-        """Execute triage classification without thread-pool overhead."""
+        """Execute zero-I/O triage classification directly without thread-pool overhead."""
         return self.execute(state)
 
 

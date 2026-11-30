@@ -5,6 +5,7 @@ from app.infrastructure.orchestration.subgraphs.coder_qa.nodes import (
     CoderNode,
     DevOpsTestNode,
     EvaluatorNode,
+    QANode,
 )
 from app.infrastructure.orchestration.subgraphs.coder_qa.services import (
     CoderQARoutePolicy,
@@ -22,6 +23,7 @@ __all__ = [
     "DevOpsEnvironmentService",
     "DevOpsTestNode",
     "EvaluatorNode",
+    "QANode",
     "TaskDecompositionStrategy",
     "TestResultEvaluator",
 ]

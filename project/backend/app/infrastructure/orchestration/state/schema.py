@@ -17,6 +17,7 @@ from app.domain.graph_state import (
     INTENT_CODE_TEST_FIX,
     INTENT_COMPLEX_PIPELINE,
     INTENT_DIRECT_QA,
+    INTENT_ENGINEERING_PIPELINE,
     INTENT_FOCUSED_TOOL_TASK,
     PHASE_ARCHITECT,
     PHASE_CODER,
@@ -157,6 +158,7 @@ class TriageSnapshot:
     active_skills: tuple[str, ...]
     subgraphs: tuple[str, ...]
     tools_count: int
+    operational_path: str = INTENT_ENGINEERING_PIPELINE
 
     def __post_init__(self) -> None:
         if math.isnan(self.confidence) or not (0.0 <= self.confidence <= 1.0):
@@ -182,8 +184,12 @@ class TriageSnapshot:
         tools_count: int,
     ) -> TriageSnapshot:
         """Build a validated ``TriageSnapshot`` from a profile and triage decision."""
+        intent_str = str(profile.intent)
+        operational_path = (
+            INTENT_DIRECT_QA if intent_str == INTENT_DIRECT_QA else INTENT_ENGINEERING_PIPELINE
+        )
         return cls(
-            intent=str(profile.intent),
+            intent=intent_str,
             triage_intent=str(decision.intent),
             confidence=float(decision.confidence),
             tier=int(decision.tier),
@@ -197,6 +203,7 @@ class TriageSnapshot:
             active_skills=tuple(str(s) for s in active_skills),
             subgraphs=tuple(str(sg) for sg in profile.subgraphs),
             tools_count=int(tools_count),
+            operational_path=operational_path,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -216,6 +223,7 @@ class TriageSnapshot:
             "active_skills": list(self.active_skills),
             "subgraphs": list(self.subgraphs),
             "tools_count": self.tools_count,
+            "operational_path": self.operational_path,
         }
 
 
@@ -320,6 +328,7 @@ class CompanyStateFactory:
             intent=INTENT_COMPLEX_PIPELINE,
             execution_profile={},
             active_skills=[],
+            target_files=[],
             current_phase=initial_phase,
             architecture_spec=None,
             code_files={},
@@ -344,6 +353,7 @@ __all__ = [
     "INTENT_CODE_TEST_FIX",
     "INTENT_COMPLEX_PIPELINE",
     "INTENT_DIRECT_QA",
+    "INTENT_ENGINEERING_PIPELINE",
     "INTENT_FOCUSED_TOOL_TASK",
     "PHASE_ARCHITECT",
     "PHASE_CODER",

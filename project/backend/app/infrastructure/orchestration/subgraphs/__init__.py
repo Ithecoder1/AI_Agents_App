@@ -1,13 +1,16 @@
 """Dedicated LangGraph sub-graph builders, Command nodes, and domain services."""
 
 from app.infrastructure.orchestration.subgraphs.architect import (
+    ArchitectNode,
     ArchitectSubGraphBuilder,
     BlueprintGeneratorNode,
     BlueprintGeneratorService,
     BlueprintSchemaValidator,
+    ProjectDiscoveryService,
     RequirementsParserNode,
     RequirementsParserService,
     SchemaValidatorNode,
+    WorkspaceDiscoveryResult,
 )
 from app.infrastructure.orchestration.subgraphs.base import BaseGraphNode, BaseSubGraphBuilder
 from app.infrastructure.orchestration.subgraphs.coder_qa import (
@@ -18,11 +21,13 @@ from app.infrastructure.orchestration.subgraphs.coder_qa import (
     DevOpsEnvironmentService,
     DevOpsTestNode,
     EvaluatorNode,
+    QANode,
     TaskDecompositionStrategy,
     TestResultEvaluator,
 )
 
 __all__ = [
+    "ArchitectNode",
     "ArchitectSubGraphBuilder",
     "BaseGraphNode",
     "BaseSubGraphBuilder",
@@ -36,9 +41,12 @@ __all__ = [
     "DevOpsEnvironmentService",
     "DevOpsTestNode",
     "EvaluatorNode",
+    "ProjectDiscoveryService",
+    "QANode",
     "RequirementsParserNode",
     "RequirementsParserService",
     "SchemaValidatorNode",
     "TaskDecompositionStrategy",
     "TestResultEvaluator",
+    "WorkspaceDiscoveryResult",
 ]

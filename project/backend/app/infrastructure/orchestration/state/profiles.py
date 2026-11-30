@@ -585,6 +585,7 @@ class OrchestratorConfigLoader:
             "ARCHITECT_PIPELINE": INTENT_COMPLEX_PIPELINE,
             "FULL_PIPELINE": INTENT_COMPLEX_PIPELINE,
             "COMPLEX_PIPELINE": INTENT_COMPLEX_PIPELINE,
+            "ENGINEERING_PIPELINE": INTENT_COMPLEX_PIPELINE,
             "DEFAULT": self._default_intent,
         }
         mapped = alias_map.get(key)

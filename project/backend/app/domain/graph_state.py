@@ -17,6 +17,7 @@ IntentType = Literal[
     "CODE_TEST_FIX",
     "COMPLEX_PIPELINE",
     "ARCHITECT_PIPELINE",
+    "ENGINEERING_PIPELINE",
 ]
 
 INTENT_DIRECT_QA: IntentType = "DIRECT_QA"
@@ -25,6 +26,7 @@ INTENT_ARCHITECTURE_DESIGN: IntentType = "ARCHITECTURE_DESIGN"
 INTENT_CODE_TEST_FIX: IntentType = "CODE_TEST_FIX"
 INTENT_COMPLEX_PIPELINE: IntentType = "COMPLEX_PIPELINE"
 INTENT_ARCHITECT_PIPELINE: IntentType = "ARCHITECT_PIPELINE"
+INTENT_ENGINEERING_PIPELINE: IntentType = "ENGINEERING_PIPELINE"
 
 ALL_INTENT_TYPES: tuple[IntentType, ...] = (
     INTENT_DIRECT_QA,
@@ -33,6 +35,7 @@ ALL_INTENT_TYPES: tuple[IntentType, ...] = (
     INTENT_CODE_TEST_FIX,
     INTENT_COMPLEX_PIPELINE,
     INTENT_ARCHITECT_PIPELINE,
+    INTENT_ENGINEERING_PIPELINE,
 )
 
 STATUS_PENDING: GraphStatus = "PENDING"
@@ -95,6 +98,7 @@ class GraphState(TypedDict, total=False):
     intent: str
     execution_profile: dict[str, Any]
     active_skills: list[str]
+    target_files: list[str]
 
     # Backward-compatibility and workflow execution fields
     current_phase: str
@@ -147,6 +151,7 @@ def create_initial_graph_state(
         intent=INTENT_COMPLEX_PIPELINE,
         execution_profile={},
         active_skills=[],
+        target_files=[],
         current_phase="ARCHITECT",
         architecture_spec=None,
         code_files={},

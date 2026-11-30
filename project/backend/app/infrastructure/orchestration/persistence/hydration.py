@@ -40,6 +40,7 @@ class GraphStateHydrator:
         "intent",
         "execution_profile",
         "active_skills",
+        "target_files",
         "plan",
         "task_type",
     )

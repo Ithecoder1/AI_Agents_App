@@ -16,7 +16,10 @@ from app.domain.ports import (
     IProfileClassifier,
 )
 from app.domain.ports.agent_provider import IAgentProvider
-from app.infrastructure.orchestration.adapters import LocalCodeWorkspaceRunner
+from app.infrastructure.orchestration.adapters import (
+    LocalCodeWorkspaceRunner,
+    RoleToolFactory,
+)
 from app.infrastructure.orchestration.graph.routing import MasterGraphRouter
 from app.infrastructure.orchestration.nodes import (
     ExecutorNode,
@@ -64,6 +67,7 @@ class MasterGraphBuilder:
         | None = None,
         simulate_initial_bug: bool = False,
         max_retries: int | None = None,
+        thin_triage: bool = False,
     ) -> None:
         self._checkpointer = checkpointer
         self._workspace_runner = workspace_runner
@@ -110,6 +114,7 @@ class MasterGraphBuilder:
             tool_registry=self._tool_registry,
             triage_service=self._triage_service,
             profile_resolver=self._profile_resolver,
+            thin_gate=thin_triage,
         )
         self._planner_node = PlannerNode(
             profile_classifier=self._profile_classifier,
@@ -160,21 +165,33 @@ class MasterGraphBuilder:
         """Configured ``IOrchestratorCheckpointer``, if provided."""
         return self._checkpointer
 
-    def _compile_architect_subgraph(self) -> CompiledStateGraph[Any, Any, Any, Any]:
-        if self._architect_subgraph_factory is not None:
-            return self._architect_subgraph_factory()
-        return ArchitectSubGraphBuilder(log_manager=self._log_manager).compile()
-
-    def _compile_coder_qa_subgraph(self) -> CompiledStateGraph[Any, Any, Any, Any]:
-        if self._coder_qa_subgraph_factory is not None:
-            return self._coder_qa_subgraph_factory()
-        runner = (
+    def _resolve_workspace_runner(self) -> ICodeWorkspaceRunner:
+        return (
             self._workspace_runner
             if self._workspace_runner is not None
             else LocalCodeWorkspaceRunner()
         )
+
+    def _compile_architect_subgraph(self) -> CompiledStateGraph[Any, Any, Any, Any]:
+        if self._architect_subgraph_factory is not None:
+            return self._architect_subgraph_factory()
+        runner = self._workspace_runner
+        toolbox = RoleToolFactory(runner).create_architect_toolbox()
+        return ArchitectSubGraphBuilder(
+            workspace_runner=runner,
+            architect_toolbox=toolbox,
+            log_manager=self._log_manager,
+        ).compile()
+
+    def _compile_coder_qa_subgraph(self) -> CompiledStateGraph[Any, Any, Any, Any]:
+        if self._coder_qa_subgraph_factory is not None:
+            return self._coder_qa_subgraph_factory()
+        runner = self._resolve_workspace_runner()
+        tool_factory = RoleToolFactory(runner)
         return CoderQASubGraphBuilder(
             workspace_runner=runner,
+            coder_toolbox=tool_factory.create_coder_toolbox(),
+            qa_toolbox=tool_factory.create_qa_toolbox(),
             log_manager=self._log_manager,
             tool_registry=self._tool_registry,
             simulate_initial_bug=self._simulate_initial_bug,

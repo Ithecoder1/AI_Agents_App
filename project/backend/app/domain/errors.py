@@ -176,3 +176,13 @@ class ExecutionCancelledError(ProviderError):
 
     code = "cancelled"
     fallback_eligible = False
+
+
+class ToolPermissionError(VibeError, PermissionError):
+    """Raised when an orchestration role attempts to invoke a forbidden or out-of-scope tool."""
+
+    def __init__(self, role: str, tool_name: str, reason: str = "") -> None:
+        self.role = role
+        self.tool_name = tool_name
+        self.reason = reason or f"Role {role!r} is not permitted to use tool {tool_name!r}."
+        super().__init__(self.reason)

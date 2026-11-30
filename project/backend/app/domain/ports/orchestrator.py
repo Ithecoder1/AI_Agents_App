@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from app.domain.graph_state import GraphState
 from app.domain.models import ExecutionTask, StreamEvent
 from app.domain.ports.agent_provider import IAgentProvider
 from app.domain.tools import ToolDescriptor
+
+AgentRole = Literal["triage", "architect", "coder", "qa"]
+
+ROLE_TRIAGE: AgentRole = "triage"
+ROLE_ARCHITECT: AgentRole = "architect"
+ROLE_CODER: AgentRole = "coder"
+ROLE_QA: AgentRole = "qa"
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +193,88 @@ class INodeEventMapper(Protocol):
 
 
 @runtime_checkable
+class IFileReadTool(Protocol):
+    """Port for read-only workspace file inspection."""
+
+    tool_name: str
+
+    def read_file(self, target_dir: Path, rel_path: str) -> str: ...
+
+
+@runtime_checkable
+class IProjectTreeTool(Protocol):
+    """Port for filtered workspace directory tree discovery."""
+
+    tool_name: str
+
+    def get_tree(
+        self, target_dir: Path, *, max_depth: int = 4, max_entries: int = 200
+    ) -> list[str]: ...
+
+
+@runtime_checkable
+class IManifestReaderTool(Protocol):
+    """Port for reading workspace manifest metadata."""
+
+    tool_name: str
+
+    def read_manifest(self, target_dir: Path) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class IFileWriterTool(Protocol):
+    """Port for workspace-contained and optionally target-scoped file writes."""
+
+    tool_name: str
+
+    def write_files(
+        self,
+        target_dir: Path,
+        files: Mapping[str, str],
+        *,
+        allowed_files: Sequence[str] | None = None,
+    ) -> list[str]: ...
+
+
+@runtime_checkable
+class IDiffPatcherTool(Protocol):
+    """Port for targeted diff/patch edits within workspace containment."""
+
+    tool_name: str
+
+    def patch_file(
+        self,
+        target_dir: Path,
+        rel_path: str,
+        old_text: str,
+        new_text: str,
+        *,
+        allowed_files: Sequence[str] | None = None,
+    ) -> str: ...
+
+
+@runtime_checkable
+class IPytestExecutionRunner(Protocol):
+    """Port for isolated pytest verification execution."""
+
+    tool_name: str
+
+    def run_tests(self, target_dir: Path, *, timeout_s: float = 30.0) -> TestRunResult: ...
+
+
+@runtime_checkable
+class IRoleScopedToolSet(Protocol):
+    """Port enforcing role-based tool scoping and access assertions."""
+
+    role: AgentRole
+    allowed_tool_names: tuple[str, ...]
+
+    def has_tool(self, tool_name: str) -> bool: ...
+
+    def require_tool(self, tool_name: str) -> Any: ...
+
+
+@runtime_checkable
 class IOrchestratorEngineFactory(Protocol):
     """Factory port creating workspace-scoped ``IOrchestratorEngine`` instances."""
 
@@ -199,13 +288,25 @@ class IOrchestratorEngineFactory(Protocol):
 
 
 __all__ = [
+    "ROLE_ARCHITECT",
+    "ROLE_CODER",
+    "ROLE_QA",
+    "ROLE_TRIAGE",
+    "AgentRole",
     "ICodeWorkspaceRunner",
+    "IDiffPatcherTool",
+    "IFileReadTool",
+    "IFileWriterTool",
+    "IManifestReaderTool",
     "IMermaidWorkflowVisualizer",
     "INodeEventMapper",
     "IOrchestratorCheckpointer",
     "IOrchestratorEngine",
     "IOrchestratorEngineFactory",
     "IProfileClassifier",
+    "IProjectTreeTool",
+    "IPytestExecutionRunner",
+    "IRoleScopedToolSet",
     "ITurnOrchestrator",
     "TestRunResult",
 ]

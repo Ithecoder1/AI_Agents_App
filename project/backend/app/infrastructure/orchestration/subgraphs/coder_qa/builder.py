@@ -8,6 +8,11 @@ from langgraph.graph import END, StateGraph
 
 from app.application.tools.registry import DynamicToolRegistry
 from app.domain.ports import ICodeWorkspaceRunner
+from app.infrastructure.orchestration.adapters.scoped_tools import (
+    CoderToolbox,
+    QAToolbox,
+    RoleToolFactory,
+)
 from app.infrastructure.orchestration.state import CompanyState, ExecutionLogManager
 from app.infrastructure.orchestration.subgraphs.base import BaseSubGraphBuilder
 from app.infrastructure.orchestration.subgraphs.coder_qa.nodes import (
@@ -30,6 +35,8 @@ class CoderQASubGraphBuilder(BaseSubGraphBuilder):
         self,
         workspace_runner: ICodeWorkspaceRunner,
         *,
+        coder_toolbox: CoderToolbox | None = None,
+        qa_toolbox: QAToolbox | None = None,
         synthesis_service: CodeSynthesisService | None = None,
         devops_service: DevOpsEnvironmentService | None = None,
         evaluator_service: TestResultEvaluator | None = None,
@@ -41,6 +48,13 @@ class CoderQASubGraphBuilder(BaseSubGraphBuilder):
         timeout_s: float = 30.0,
     ) -> None:
         self._workspace_runner = workspace_runner
+        tool_factory = RoleToolFactory(workspace_runner)
+        self._coder_toolbox = (
+            coder_toolbox if coder_toolbox is not None else tool_factory.create_coder_toolbox()
+        )
+        self._qa_toolbox = (
+            qa_toolbox if qa_toolbox is not None else tool_factory.create_qa_toolbox()
+        )
         self._log_manager = log_manager if log_manager is not None else ExecutionLogManager()
         self._synthesis_service = (
             synthesis_service if synthesis_service is not None else CodeSynthesisService()
@@ -61,6 +75,7 @@ class CoderQASubGraphBuilder(BaseSubGraphBuilder):
             workspace_runner=self._workspace_runner,
             synthesis_service=self._synthesis_service,
             log_manager=self._log_manager,
+            coder_toolbox=self._coder_toolbox,
             tool_registry=tool_registry,
             simulate_initial_bug=simulate_initial_bug,
         )
@@ -73,6 +88,7 @@ class CoderQASubGraphBuilder(BaseSubGraphBuilder):
             workspace_runner=self._workspace_runner,
             evaluator=self._evaluator_service,
             log_manager=self._log_manager,
+            qa_toolbox=self._qa_toolbox,
             timeout_s=timeout_s,
         )
 
@@ -89,6 +105,11 @@ class CoderQASubGraphBuilder(BaseSubGraphBuilder):
     @property
     def evaluator_node(self) -> EvaluatorNode:
         """Configured QA evaluator Command node instance."""
+        return self._evaluator_node
+
+    @property
+    def qa_node(self) -> EvaluatorNode:
+        """Alias exposing the configured QA evaluator node instance."""
         return self._evaluator_node
 
     @property

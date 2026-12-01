@@ -99,7 +99,11 @@
     btnCloseModal: document.getElementById('btn-close-modal'),
     btnCancelModal: document.getElementById('btn-cancel-modal'),
     btnConfirmAddWs: document.getElementById('btn-confirm-add-ws'),
+    wsModeDefault: document.getElementById('ws-mode-default'),
+    wsModeCustom: document.getElementById('ws-mode-custom'),
+    wsCustomPathGroup: document.getElementById('ws-custom-path-group'),
     wsInputPath: document.getElementById('ws-input-path'),
+    wsInputCreateSubfolder: document.getElementById('ws-input-create-subfolder'),
     wsInputId: document.getElementById('ws-input-id'),
     wsInputName: document.getElementById('ws-input-name'),
     wsInputPersist: document.getElementById('ws-input-persist'),
@@ -2347,13 +2351,24 @@
   }
 
   // --- Modal: Register Target Workspace ---
+  function updateWorkspaceLocationMode() {
+    const isCustom = Boolean(el.wsModeCustom && el.wsModeCustom.checked);
+    if (el.wsCustomPathGroup) {
+      el.wsCustomPathGroup.style.display = isCustom ? 'block' : 'none';
+    }
+  }
+
   function openAddWorkspaceModal() {
+    if (el.wsModeDefault) el.wsModeDefault.checked = true;
+    if (el.wsModeCustom) el.wsModeCustom.checked = false;
+    if (el.wsInputCreateSubfolder) el.wsInputCreateSubfolder.checked = true;
     el.wsInputPath.value = '';
     el.wsInputId.value = '';
     el.wsInputName.value = '';
     el.modalError.style.display = 'none';
+    updateWorkspaceLocationMode();
     el.modalAddWorkspace.style.display = 'flex';
-    el.wsInputPath.focus();
+    el.wsInputId.focus();
   }
 
   function closeAddWorkspaceModal() {
@@ -2361,17 +2376,19 @@
   }
 
   async function submitAddWorkspace() {
-    const path = el.wsInputPath.value.trim();
-    if (!path) {
+    const isCustom = Boolean(el.wsModeCustom && el.wsModeCustom.checked);
+    const path = isCustom ? el.wsInputPath.value.trim() : '';
+    if (isCustom && !path) {
       el.modalError.textContent = 'Target directory path is required.';
       el.modalError.style.display = 'block';
       return;
     }
     const payload = {
-      path,
+      path: path || undefined,
       project_id: el.wsInputId.value.trim() || undefined,
       name: el.wsInputName.value.trim() || undefined,
-      persist_manifest: el.wsInputPersist.checked
+      persist_manifest: el.wsInputPersist.checked,
+      create_subfolder: isCustom && Boolean(el.wsInputCreateSubfolder && el.wsInputCreateSubfolder.checked)
     };
 
     try {
@@ -2493,6 +2510,8 @@
     el.btnCloseModal.addEventListener('click', closeAddWorkspaceModal);
     el.btnCancelModal.addEventListener('click', closeAddWorkspaceModal);
     el.btnConfirmAddWs.addEventListener('click', submitAddWorkspace);
+    if (el.wsModeDefault) el.wsModeDefault.addEventListener('change', updateWorkspaceLocationMode);
+    if (el.wsModeCustom) el.wsModeCustom.addEventListener('change', updateWorkspaceLocationMode);
   }
 
   // --- Bootstrap ---

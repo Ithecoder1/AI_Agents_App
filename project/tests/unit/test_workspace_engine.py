@@ -231,3 +231,52 @@ def test_workspace_manager_scaffolds_project_directory_without_path(tmp_path: Pa
     manager.ensure_workspace_dir(ws)
     assert expected_root.is_dir()
     assert (expected_root / ".vibe" / "manifest.yaml").is_file()
+
+
+def test_workspace_manager_create_subfolder_under_selected_parent(tmp_path: Path) -> None:
+    parser = YamlManifestParser()
+    manager = WorkspaceManager(tmp_path, manifest_parser=parser)
+
+    selected_parent = tmp_path / "custom_parent"
+    selected_parent.mkdir()
+
+    ws = manager.register_workspace(
+        path=selected_parent,
+        project_id="my-app",
+        name="My App",
+        create_subfolder=True,
+    )
+    expected_root = (selected_parent / "my-app").resolve()
+    assert ws.root_path == expected_root
+    assert expected_root.is_dir()
+    assert (expected_root / ".vibe" / "manifest.yaml").is_file()
+    # Parent directory stays clean (no .vibe dumped directly into selected_parent)
+    assert not (selected_parent / ".vibe").exists()
+
+
+def test_api_workspace_default_and_subfolder_creation(client: TestClient) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        parent = Path(tmpdir)
+        res = client.post(
+            "/api/workspaces",
+            json={
+                "path": str(parent),
+                "project_id": "sub-app",
+                "name": "Sub App",
+                "create_subfolder": True,
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["project_id"] == "sub-app"
+        assert Path(data["root_path"]) == (parent / "sub-app").resolve()
+        assert (parent / "sub-app" / ".vibe" / "manifest.yaml").is_file()
+        assert not (parent / ".vibe").exists()
+
+
+def test_default_workspace_manager_uses_repo_root_projects_dir() -> None:
+    from app.api.composition import default_workspace_manager, repo_root
+
+    manager = default_workspace_manager()
+    expected_projects_root = (repo_root().parent / "projects").resolve()
+    assert manager.projects_root == expected_projects_root

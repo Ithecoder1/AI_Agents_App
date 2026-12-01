@@ -98,6 +98,10 @@ class RegisterWorkspaceRequest(BaseModel):
     project_id: str | None = Field(None, description="Optional custom workspace ID")
     name: str | None = Field(None, description="Optional project display name")
     persist_manifest: bool = Field(True, description="Whether to persist synthesized manifest")
+    create_subfolder: bool = Field(
+        False,
+        description="Create a dedicated project subfolder inside the selected directory",
+    )
 
 
 class CreateChatRequest(BaseModel):
@@ -186,6 +190,7 @@ async def register_workspace_endpoint(request: RegisterWorkspaceRequest) -> dict
             project_id=request.project_id,
             name=request.name,
             persist_manifest=request.persist_manifest,
+            create_subfolder=request.create_subfolder,
         )
         return dict(ws.to_dict())
     except ValidationError as exc:

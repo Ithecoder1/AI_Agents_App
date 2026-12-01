@@ -377,16 +377,35 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          Point Vibe Forge to any target codebase on this machine. The engine will discover/synthesize the manifest,
-          sandbox tool executions strictly to its root, and inject its architecture into the agent context.
+          Create a new project workspace under <code>projects/</code> by default, or point to a custom directory
+          (with a dedicated project subfolder created inside it).
         </p>
         <div class="form-group">
+          <label class="form-label"><span>Location</span></label>
+          <div style="display:flex; gap:16px; align-items:center; font-size:12.5px; color:#e2e8f0;">
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="radio" name="ws-location-mode" id="ws-mode-default" value="default" checked />
+              <span>Default (<code>projects/&lt;id&gt;/</code>)</span>
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="radio" name="ws-location-mode" id="ws-mode-custom" value="custom" />
+              <span>Custom Directory</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-group" id="ws-custom-path-group" style="display:none;">
           <label class="form-label" for="ws-input-path">
             <span>Directory Path</span>
             <span class="required" style="color:var(--accent-rose);">*</span>
           </label>
           <input type="text" class="custom-input" id="ws-input-path"
-            placeholder="e.g. C:\Dev\llm playground or relative/path" />
+            placeholder="e.g. C:\Dev\my-projects" />
+          <div class="form-checkbox" style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+            <input type="checkbox" id="ws-input-create-subfolder" checked />
+            <label for="ws-input-create-subfolder" style="font-size:12px; color:#cbd5e1;">
+              Create project subfolder inside selected directory (recommended)
+            </label>
+          </div>
         </div>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
           <div class="form-group">

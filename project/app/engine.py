@@ -1,7 +1,7 @@
 """Arithmetic Evaluator Engine.
 
 Evaluates mathematical expressions deterministically.
-Requirement: hi
+Requirement: Refactor codebase with multi-stage verification
 """
 
 from __future__ import annotations

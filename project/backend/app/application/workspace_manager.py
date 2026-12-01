@@ -44,8 +44,12 @@ class WorkspaceManager:
         self,
         root_repo_path: Path,
         manifest_parser: IManifestParser | None = None,
+        projects_root: Path | None = None,
     ) -> None:
         self._root_path = root_repo_path.resolve()
+        self._projects_root = (
+            projects_root.resolve() if projects_root is not None else (self._root_path / "projects")
+        )
         self._manifest_parser = manifest_parser
         self._workspaces: dict[str, WorkspaceContext] = {}
 
@@ -55,6 +59,10 @@ class WorkspaceManager:
     @property
     def root_path(self) -> Path:
         return self._root_path
+
+    @property
+    def projects_root(self) -> Path:
+        return self._projects_root
 
     # -- Self Workspace Setup ------------------------------------------------ #
     def _register_self_workspace(self) -> None:
@@ -74,6 +82,17 @@ class WorkspaceManager:
         )
         self._workspaces["root"] = self_ctx
 
+    @staticmethod
+    def _derive_project_id(project_id: str | None, name: str | None) -> str:
+        assigned_id = (
+            (project_id or "").strip()
+            or (name or "").strip().lower().replace(" ", "-")
+            or f"project-{uuid.uuid4().hex[:8]}"
+        )
+        if assigned_id in ("self", "root"):
+            raise ValidationError(f"Reserved workspace id: {assigned_id!r}")
+        return assigned_id
+
     # -- Workspace Registration & Resolution -------------------------------- #
     def register_workspace(
         self,
@@ -82,21 +101,26 @@ class WorkspaceManager:
         name: str | None = None,
         *,
         persist_manifest: bool = True,
+        create_subfolder: bool = False,
     ) -> WorkspaceContext:
         """Register or initialize a target project directory.
 
         When ``path`` is omitted, initializes ``projects/{project_id}/`` under the
         manager root and scaffolds ``.vibe/manifest.yaml``.
+        When ``path`` is provided with ``create_subfolder=True``, creates a dedicated
+        ``{path}/{project_id}/`` subfolder inside the selected directory.
         """
         if path is None or (isinstance(path, str) and not path.strip()):
-            assigned_id = (
-                project_id
-                or ((name or "").strip().lower().replace(" ", "-"))
-                or f"project-{uuid.uuid4().hex[:8]}"
-            )
-            if assigned_id in ("self", "root"):
-                raise ValidationError(f"Reserved workspace id: {assigned_id!r}")
-            resolved_path = (self._root_path / "projects" / assigned_id).resolve()
+            assigned_id = self._derive_project_id(project_id, name)
+            resolved_path = (self._projects_root / assigned_id).resolve()
+            resolved_path.mkdir(parents=True, exist_ok=True)
+            is_self = False
+        elif create_subfolder:
+            parent_path = Path(path).resolve()
+            if not parent_path.is_dir():
+                raise ValidationError(f"Target parent directory does not exist: {parent_path}")
+            assigned_id = self._derive_project_id(project_id, name)
+            resolved_path = (parent_path / assigned_id).resolve()
             resolved_path.mkdir(parents=True, exist_ok=True)
             is_self = False
         else:

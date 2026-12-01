@@ -93,9 +93,22 @@ def default_registry() -> tuple[ProviderRegistry, AppSettings]:
     return build_registry(root / "config", env)
 
 
-def build_workspace_manager(root: Path | None = None) -> WorkspaceManager:
-    base = root or repo_root()
-    return WorkspaceManager(base, manifest_parser=YamlManifestParser())
+def build_workspace_manager(
+    root: Path | None = None,
+    projects_root: Path | None = None,
+) -> WorkspaceManager:
+    project_root = repo_root()
+    base = root or project_root
+    resolved_projects_root = (
+        projects_root
+        if projects_root is not None
+        else (project_root.parent / "projects" if base.resolve() == project_root else None)
+    )
+    return WorkspaceManager(
+        base,
+        manifest_parser=YamlManifestParser(),
+        projects_root=resolved_projects_root,
+    )
 
 
 def default_workspace_manager() -> WorkspaceManager:

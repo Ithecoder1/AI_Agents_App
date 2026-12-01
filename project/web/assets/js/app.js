@@ -690,6 +690,7 @@
             <span class="inspector-context-badge">FULL CONTEXT PAYLOAD</span>
           </div>
           <div class="inspector-header-right">
+            <button type="button" class="btn-copy-json" data-msg-id="${msgId}" title="Copy Full Context Payload JSON">Copy JSON</button>
             <label class="json-toggle-label" title="Toggle between formatted inspector and raw JSON log stream">
               <input type="checkbox" class="json-toggle-checkbox" data-msg-id="${msgId}" id="toggle-json-${msgId}">
               <span class="json-toggle-slider"></span>
@@ -941,6 +942,68 @@
     return html;
   }
 
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
+
+  function attachInspectorHandlers(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('.inspector-tray-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tray = btn.closest('.inspector-tray');
+        tray.classList.toggle('open');
+      });
+    });
+
+    rootEl.querySelectorAll('.json-toggle-checkbox').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const mid = chk.dataset.msgId;
+        const fmtView = document.getElementById(`formatted-view-${mid}`);
+        const rawView = document.getElementById(`raw-json-view-${mid}`);
+        if (chk.checked) {
+          if (fmtView) fmtView.style.display = 'none';
+          if (rawView) rawView.style.display = 'block';
+        } else {
+          if (fmtView) fmtView.style.display = 'block';
+          if (rawView) rawView.style.display = 'none';
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('.btn-copy-json').forEach(btn => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', async () => {
+        const mid = btn.dataset.msgId;
+        const rawPre = document.querySelector(`#raw-json-view-${mid} .raw-json-pre`);
+        if (!rawPre) return;
+        try {
+          await copyTextToClipboard(rawPre.textContent || '');
+          const prev = btn.textContent;
+          btn.textContent = '✓ Copied';
+          btn.classList.add('copied');
+          setTimeout(() => {
+            btn.textContent = prev;
+            btn.classList.remove('copied');
+          }, 1500);
+        } catch (e) {
+          console.warn('Clipboard copy failed:', e);
+        }
+      });
+    });
+  }
+
   function createMessageElement(msg) {
     const isUser = msg.role === 'user';
     const turnDiv = document.createElement('div');
@@ -962,27 +1025,7 @@
         </div>
       `;
 
-      turnDiv.querySelectorAll('.inspector-tray-toggle').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const tray = btn.closest('.inspector-tray');
-          tray.classList.toggle('open');
-        });
-      });
-
-      turnDiv.querySelectorAll('.json-toggle-checkbox').forEach(chk => {
-        chk.addEventListener('change', () => {
-          const mid = chk.dataset.msgId;
-          const fmtView = document.getElementById(`formatted-view-${mid}`);
-          const rawView = document.getElementById(`raw-json-view-${mid}`);
-          if (chk.checked) {
-            if (fmtView) fmtView.style.display = 'none';
-            if (rawView) rawView.style.display = 'block';
-          } else {
-            if (fmtView) fmtView.style.display = 'block';
-            if (rawView) rawView.style.display = 'none';
-          }
-        });
-      });
+      attachInspectorHandlers(turnDiv);
 
     return turnDiv;
     }
@@ -1048,28 +1091,8 @@
       </div>
     `;
 
-    // Attach collapsible tray toggle handlers
-    turnDiv.querySelectorAll('.inspector-tray-toggle').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tray = btn.closest('.inspector-tray');
-        tray.classList.toggle('open');
-      });
-    });
-
-    turnDiv.querySelectorAll('.json-toggle-checkbox').forEach(chk => {
-      chk.addEventListener('change', () => {
-        const mid = chk.dataset.msgId;
-        const fmtView = document.getElementById(`formatted-view-${mid}`);
-        const rawView = document.getElementById(`raw-json-view-${mid}`);
-        if (chk.checked) {
-          if (fmtView) fmtView.style.display = 'none';
-          if (rawView) rawView.style.display = 'block';
-        } else {
-          if (fmtView) fmtView.style.display = 'block';
-          if (rawView) rawView.style.display = 'none';
-        }
-      });
-    });
+    // Attach collapsible tray, JSON toggle, and copy JSON handlers
+    attachInspectorHandlers(turnDiv);
 
     // Attach troubleshoot box action handlers
     attachTroubleshootHandlers(turnDiv);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -76,24 +77,36 @@ class WorkspaceManager:
     # -- Workspace Registration & Resolution -------------------------------- #
     def register_workspace(
         self,
-        path: Path | str,
+        path: Path | str | None = None,
         project_id: str | None = None,
         name: str | None = None,
         *,
-        persist_manifest: bool = False,
+        persist_manifest: bool = True,
     ) -> WorkspaceContext:
-        """Register a new target project directory.
+        """Register or initialize a target project directory.
 
-        Validates directory existence, resolves or auto-scaffolds the manifest.
+        When ``path`` is omitted, initializes ``projects/{project_id}/`` under the
+        manager root and scaffolds ``.vibe/manifest.yaml``.
         """
-        resolved_path = Path(path).resolve()
-        if not resolved_path.is_dir():
-            raise ValidationError(f"Target directory does not exist: {resolved_path}")
-
-        is_self = resolved_path == self._root_path
-        assigned_id = (
-            "root" if is_self else (project_id or resolved_path.name.lower().replace(" ", "-"))
-        )
+        if path is None or (isinstance(path, str) and not path.strip()):
+            assigned_id = (
+                project_id
+                or ((name or "").strip().lower().replace(" ", "-"))
+                or f"project-{uuid.uuid4().hex[:8]}"
+            )
+            if assigned_id in ("self", "root"):
+                raise ValidationError(f"Reserved workspace id: {assigned_id!r}")
+            resolved_path = (self._root_path / "projects" / assigned_id).resolve()
+            resolved_path.mkdir(parents=True, exist_ok=True)
+            is_self = False
+        else:
+            resolved_path = Path(path).resolve()
+            if not resolved_path.is_dir():
+                raise ValidationError(f"Target directory does not exist: {resolved_path}")
+            is_self = resolved_path == self._root_path
+            assigned_id = (
+                "root" if is_self else (project_id or resolved_path.name.lower().replace(" ", "-"))
+            )
 
         # 1. Locate and parse manifest
         manifest: ProjectManifest | None = None
@@ -103,8 +116,10 @@ class WorkspaceManager:
         # 2. Auto-scaffolding fallback if no manifest exists
         if manifest is None:
             manifest = self.synthesize_manifest(resolved_path, name=name)
-            if persist_manifest and self._manifest_parser is not None:
-                self._manifest_parser.save(resolved_path, manifest)
+            if persist_manifest and not is_self:
+                (resolved_path / ".vibe").mkdir(parents=True, exist_ok=True)
+                if self._manifest_parser is not None:
+                    self._manifest_parser.save(resolved_path, manifest)
 
         ctx = WorkspaceContext(
             project_id=assigned_id,
@@ -115,6 +130,17 @@ class WorkspaceManager:
         )
         self._workspaces[assigned_id] = ctx
         return ctx
+
+    def ensure_workspace_dir(self, workspace: WorkspaceContext) -> Path:
+        """Ensure the persistent project directory (and ``.vibe/`` for projects) exists on disk."""
+        workspace.root_path.mkdir(parents=True, exist_ok=True)
+        if not workspace.is_self:
+            vibe_dir = workspace.root_path / ".vibe"
+            vibe_dir.mkdir(parents=True, exist_ok=True)
+            manifest_file = vibe_dir / "manifest.yaml"
+            if self._manifest_parser is not None and not manifest_file.is_file():
+                self._manifest_parser.save(workspace.root_path, workspace.manifest)
+        return workspace.root_path
 
     def get_workspace(self, project_id: str | None) -> WorkspaceContext:
         """Retrieve workspace by id, mapping 'self', 'root', or None to the self workspace."""

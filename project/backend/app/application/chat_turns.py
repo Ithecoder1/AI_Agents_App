@@ -180,6 +180,7 @@ class ChatTurnService:
         provider_id = provider_id or session.provider_id
         provider = self._registry.resolve(provider_id)
         workspace = self._workspaces.get_workspace(session.project_id)
+        self._workspaces.ensure_workspace_dir(workspace)
 
         if model:
             model_name = model
@@ -264,6 +265,7 @@ class ChatTurnService:
         }
 
         extra_params: dict[str, Any] = {
+            "project_id": workspace.project_id,
             "full_context_payload": full_context_payload,
             "full_context_payload_text": full_context_payload_text,
         }

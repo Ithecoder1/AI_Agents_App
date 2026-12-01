@@ -69,7 +69,7 @@
       "requires_workspace_manifest": true,
       "target_model_tier": "reasoning",
       "token_budget": 4096,
-      "latency_ms": 14.056,
+      "latency_ms": 33.034,
       "task_type": "FULL_PIPELINE",
       "is_lightweight": false,
       "fast_path": false,
@@ -82,7 +82,8 @@
         "architect_subgraph",
         "coder_qa_subgraph"
       ],
-      "tools_count": 0
+      "tools_count": 0,
+      "operational_path": "ENGINEERING_PIPELINE"
     },
     "architecture_requirements": {
       "raw_requirement": "solve: 1+1 arithmetic evaluator",
@@ -93,6 +94,17 @@
       "requires_core_engine": true,
       "requires_test_harness": true
     },
+    "architecture_discovery": {
+      "project_tree": [],
+      "manifest": {},
+      "inspected_files": [],
+      "target_files": [
+        "app/__init__.py",
+        "app/engine.py",
+        "tests/__init__.py",
+        "tests/test_engine.py"
+      ]
+    },
     "architecture_spec_valid": true,
     "coder": {
       "written_files": [
@@ -102,7 +114,18 @@
         "tests/test_engine.py"
       ],
       "retry_count": 0,
-      "status": "ready_for_test"
+      "status": "ready_for_test",
+      "allowed_tools": [
+        "file_read",
+        "file_writer",
+        "diff_patcher"
+      ],
+      "scoped_target_files": [
+        "app/__init__.py",
+        "app/engine.py",
+        "tests/__init__.py",
+        "tests/test_engine.py"
+      ]
     },
     "devops": {
       "status": "configured"
@@ -115,16 +138,16 @@
   },
   "execution_logs": [
     {
-      "timestamp": "2026-11-29T11:58:20.625623+00:00",
+      "timestamp": "2026-12-01T13:06:38.888436+00:00",
       "agent": "system",
       "phase": "INITIALIZATION",
       "message": "Initialized graph session 'sess-master-e2e' for project 'master-e2e' with requirement: 'solve: 1+1 arithmetic evaluator'"
     },
     {
-      "timestamp": "2026-11-29T11:58:20.643083+00:00",
+      "timestamp": "2026-12-01T13:06:38.929197+00:00",
       "agent": "ceo_triage",
       "phase": "ARCHITECT",
-      "message": "Triage: Classified intent='COMPLEX_PIPELINE' (task_type='FULL_PIPELINE', tier=3, confidence=0.600, fast_path=False).",
+      "message": "Triage: Classified intent='COMPLEX_PIPELINE' (path='ENGINEERING_PIPELINE', task_type='FULL_PIPELINE', tier=3, confidence=0.600, fast_path=False).",
       "details": {
         "intent": "COMPLEX_PIPELINE",
         "triage_intent": "ARCHITECT_PIPELINE",
@@ -133,7 +156,7 @@
         "requires_workspace_manifest": true,
         "target_model_tier": "reasoning",
         "token_budget": 4096,
-        "latency_ms": 14.056,
+        "latency_ms": 33.034,
         "task_type": "FULL_PIPELINE",
         "is_lightweight": false,
         "fast_path": false,
@@ -146,11 +169,12 @@
           "architect_subgraph",
           "coder_qa_subgraph"
         ],
+        "operational_path": "ENGINEERING_PIPELINE",
         "active_tools_count": 0
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.645098+00:00",
+      "timestamp": "2026-12-01T13:06:38.932179+00:00",
       "agent": "ceo_planner",
       "phase": "ARCHITECT",
       "message": "Planner: Synthesized 3-step plan for profile 'COMPLEX_PIPELINE'.",
@@ -177,7 +201,7 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.647086+00:00",
+      "timestamp": "2026-12-01T13:06:38.937182+00:00",
       "agent": "subgraph_router",
       "phase": "ARCHITECT",
       "message": "Router: Dispatching workflow for intent='COMPLEX_PIPELINE' (completed=[]).",
@@ -188,7 +212,7 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.651603+00:00",
+      "timestamp": "2026-12-01T13:06:38.948256+00:00",
       "agent": "architect",
       "phase": "ARCHITECT",
       "message": "Architect: Parsed requirements for domain 'arithmetic_evaluator'.",
@@ -203,16 +227,23 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.653603+00:00",
+      "timestamp": "2026-12-01T13:06:38.953271+00:00",
       "agent": "architect",
       "phase": "ARCHITECT",
       "message": "Architect: Generated architecture specification and module layout.",
       "details": {
-        "spec_lines": 24
+        "spec_lines": 35,
+        "discovered_tree_count": 0,
+        "target_files": [
+          "app/__init__.py",
+          "app/engine.py",
+          "tests/__init__.py",
+          "tests/test_engine.py"
+        ]
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.655604+00:00",
+      "timestamp": "2026-12-01T13:06:38.958270+00:00",
       "agent": "architect",
       "phase": "ARCHITECT",
       "message": "Architect: Validated architecture blueprint schemas and contracts.",
@@ -221,7 +252,7 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.695609+00:00",
+      "timestamp": "2026-12-01T13:06:39.089078+00:00",
       "agent": "coder",
       "phase": "CODER",
       "message": "Coder: Implemented core source files and test fixtures.",
@@ -236,7 +267,7 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:20.705868+00:00",
+      "timestamp": "2026-12-01T13:06:39.116732+00:00",
       "agent": "devops",
       "phase": "DEVOPS",
       "message": "DevOps: Configured requirements.txt and pytest execution harness.",
@@ -248,7 +279,7 @@
       }
     },
     {
-      "timestamp": "2026-11-29T11:58:23.367146+00:00",
+      "timestamp": "2026-12-01T13:06:42.719772+00:00",
       "agent": "qa",
       "phase": "QA",
       "message": "QA: All automated tests PASSED successfully.",
@@ -306,8 +337,14 @@
     "code_analysis",
     "code_verification"
   ],
+  "target_files": [
+    "app/__init__.py",
+    "app/engine.py",
+    "tests/__init__.py",
+    "tests/test_engine.py"
+  ],
   "current_phase": "COMPLETED",
-  "architecture_spec": "# System Architecture Specification\n\n## Project Overview\n- **Requirement:** solve: 1+1 arithmetic evaluator\n- **Pattern:** Modular Hexagonal Architecture with Pure Domain Models\n- **Runtime:** Python 3.10+ Standard Library + Pytest Verification\n\n## Directory Tree\n```\n\u251c\u2500\u2500 app/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 engine.py       # Core business logic & evaluator\n\u2502   \u2514\u2500\u2500 models.py       # Domain data structures\n\u251c\u2500\u2500 tests/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u2514\u2500\u2500 test_engine.py  # Automated unit test suite\n\u251c\u2500\u2500 requirements.txt    # Project dependencies\n\u2514\u2500\u2500 README.md           # Quickstart and execution guide\n```\n\n## Component Boundaries\n1. **Engine Layer (`app.engine`)**: Pure evaluation logic with strict parameter validation.\n2. **Domain Layer (`app.models`)**: Lightweight typed structures.\n3. **Test Harness (`tests.test_engine`)**: Parameterized assertion suite.\n",
+  "architecture_spec": "# System Architecture Specification\n\n## Project Overview\n- **Requirement:** solve: 1+1 arithmetic evaluator\n- **Pattern:** Modular Hexagonal Architecture with Pure Domain Models\n- **Runtime:** Python 3.10+ Standard Library + Pytest Verification\n\n## Directory Tree\n```\n\u251c\u2500\u2500 app/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 engine.py       # Core business logic & evaluator\n\u2502   \u2514\u2500\u2500 models.py       # Domain data structures\n\u251c\u2500\u2500 tests/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u2514\u2500\u2500 test_engine.py  # Automated unit test suite\n\u251c\u2500\u2500 requirements.txt    # Project dependencies\n\u2514\u2500\u2500 README.md           # Quickstart and execution guide\n```\n\n## Component Boundaries\n1. **Engine Layer (`app.engine`)**: Pure evaluation logic with strict parameter validation.\n2. **Domain Layer (`app.models`)**: Lightweight typed structures.\n3. **Test Harness (`tests.test_engine`)**: Parameterized assertion suite.\n\n## Discovered Workspace Context\n- **Filtered Tree Entries:** 0\n- **Manifest Keys:** `[]`\n- **Inspected Files:** `[]`\n\n## Scoped Target Files\n- `app/__init__.py`\n- `app/engine.py`\n- `tests/__init__.py`\n- `tests/test_engine.py`\n",
   "code_files": {
     "app/__init__.py": "",
     "app/engine.py": "\"\"\"Arithmetic Evaluator Engine.\n\nEvaluates mathematical expressions deterministically.\nRequirement: solve: 1+1 arithmetic evaluator\n\"\"\"\n\nfrom __future__ import annotations\n\n\ndef solve_arithmetic(expression: str) -> int:\n    \"\"\"Evaluate simple arithmetic expression like '1+1' or '2 + 3'.\n\n    Raises ValueError on invalid syntax or unsupported operations.\n    \"\"\"\n    clean = expression.replace(\" \", \"\").strip()\n    if not clean:\n        raise ValueError(\"Expression cannot be empty\")\n\n    if \"+\" in clean:\n        parts = clean.split(\"+\")\n        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():\n            a, b = int(parts[0]), int(parts[1])\n            return a + b\n\n    raise ValueError(f\"Unsupported arithmetic expression: {expression!r}\")\n",

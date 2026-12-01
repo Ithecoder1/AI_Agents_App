@@ -814,7 +814,7 @@ async def test_graph_turn_orchestrator_streams_mocked_events_and_handles_approva
     async for ev in turn_orch.stream_turn(qa_task, mock_provider, require_approval=False):
         qa_events.append(ev)
 
-    assert (tmp_path / "projects" / f"project-{qa_task.id[:8]}").is_dir()
+    assert not (tmp_path / "projects" / f"project-{qa_task.id[:8]}").exists()
     assert qa_events[0].type is EventType.STATUS
     assert qa_events[0].data["phase"] == "INITIALIZING"
     assert qa_events[1].type is EventType.THOUGHT

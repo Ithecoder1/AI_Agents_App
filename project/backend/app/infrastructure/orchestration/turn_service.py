@@ -81,13 +81,6 @@ class TurnOrchestratorService:
             )
         )
 
-    @staticmethod
-    def _ensure_workspace_dir(projects_root: Path, task_id: str) -> tuple[Path, Path]:
-        projects_root.mkdir(parents=True, exist_ok=True)
-        target_workspace = projects_root / f"project-{task_id[:8]}"
-        target_workspace.mkdir(parents=True, exist_ok=True)
-        return target_workspace, target_workspace / "company_state.json"
-
     def _provision_focused_tools(
         self,
         profile: OrchestratorProfileConfig,
@@ -273,12 +266,12 @@ class TurnOrchestratorService:
             provider.config.id
         )
 
-        projects_root = self._checkpoint_dir or (Path.cwd() / "projects")
-        target_workspace, checkpoint_path = await asyncio.to_thread(
-            self._ensure_workspace_dir,
-            projects_root,
-            task_id,
+        target_workspace = (
+            Path(task.workspace)
+            if task.workspace and task.workspace.strip()
+            else (self._checkpoint_dir or Path.cwd())
         )
+        checkpoint_path = target_workspace / "company_state.json"
 
         profile, triage_decision = self._profile_classifier.classify_intent_with_decision(
             user_prompt,
@@ -417,9 +410,13 @@ class TurnOrchestratorService:
         )
         last_state: GraphState | None = None
 
+        project_id = str(
+            task.params.extra.get("project_id")
+            or (target_workspace.name if target_workspace.name else "vibe-app")
+        )
         async for node_name, state_snapshot in engine.astream_nodes(
             user_requirement=user_prompt,
-            project_id=f"proj-{task_id[:8]}",
+            project_id=project_id,
             resume_if_possible=True,
             reset_state=False,
             use_master_graph=True,

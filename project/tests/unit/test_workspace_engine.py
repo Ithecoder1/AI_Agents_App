@@ -210,3 +210,24 @@ def test_api_workspace_endpoints(client: TestClient) -> None:
             assert "status" in events
             assert "token" in events
             assert "done" in events
+
+
+def test_workspace_manager_scaffolds_project_directory_without_path(tmp_path: Path) -> None:
+    parser = YamlManifestParser()
+    manager = WorkspaceManager(tmp_path, manifest_parser=parser)
+
+    ws = manager.register_workspace(project_id="proj-alpha", name="Alpha Project")
+    expected_root = (tmp_path / "projects" / "proj-alpha").resolve()
+    assert ws.root_path == expected_root
+    assert expected_root.is_dir()
+    assert (expected_root / ".vibe").is_dir()
+    assert (expected_root / ".vibe" / "manifest.yaml").is_file()
+
+    # ensure_workspace_dir re-creates missing directory/manifest idempotently
+    import shutil
+
+    shutil.rmtree(expected_root)
+    assert not expected_root.exists()
+    manager.ensure_workspace_dir(ws)
+    assert expected_root.is_dir()
+    assert (expected_root / ".vibe" / "manifest.yaml").is_file()

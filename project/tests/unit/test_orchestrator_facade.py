@@ -302,3 +302,29 @@ async def test_startup_orchestrator_provider_requires_injected_engine(tmp_path: 
     with pytest.raises(ProviderError, match="orchestrator_engine"):
         async for _ in provider.stream_execute(task):
             pass
+
+
+@pytest.mark.asyncio
+async def test_turn_orchestrator_scopes_state_to_task_workspace_without_orphan_dirs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project_ws = tmp_path / "projects" / "my-project"
+    project_ws.mkdir(parents=True, exist_ok=True)
+
+    service = TurnOrchestratorService(
+        triage_service=_triage_stub(),
+    )
+    provider = _StubProvider(text="ok")
+
+    qa_task = ExecutionTask.create(
+        Prompt(user_prompt="/help", literal=True),
+        ExecutionParams(provider_id="stub", extra={"project_id": "my-project"}),
+        workspace=str(project_ws),
+    ).start("stub")
+    _ = [ev async for ev in service.stream_turn(qa_task, cast("Any", provider))]
+
+    # Zero orphan project-<task_id[:8]> folders created
+    assert list((tmp_path / "projects").iterdir()) == [project_ws]
+    assert not (tmp_path / "projects" / f"project-{qa_task.id[:8]}").exists()

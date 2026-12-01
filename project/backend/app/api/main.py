@@ -91,10 +91,13 @@ class ExecuteRequest(BaseModel):
 
 
 class RegisterWorkspaceRequest(BaseModel):
-    path: str = Field(..., description="Absolute or relative path to project directory")
+    path: str | None = Field(
+        None,
+        description="Optional path to project directory; defaults to projects/{project_id}",
+    )
     project_id: str | None = Field(None, description="Optional custom workspace ID")
     name: str | None = Field(None, description="Optional project display name")
-    persist_manifest: bool = Field(False, description="Whether to persist synthesized manifest")
+    persist_manifest: bool = Field(True, description="Whether to persist synthesized manifest")
 
 
 class CreateChatRequest(BaseModel):

@@ -29,3 +29,5 @@ project/web/dist/
 Thumbs.db
 .idea/
 .vscode/
+projects/*
+company_workspace/company_state.json

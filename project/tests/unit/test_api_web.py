@@ -58,11 +58,13 @@ def test_web_static_assets_served(client: TestClient) -> None:
     assert css_res.status_code == 200
     assert "--bg-primary" in css_res.text
     assert ".troubleshoot-box" in css_res.text
+    assert ".btn-copy-json" in css_res.text
 
     js_res = client.get("/assets/js/app.js")
     assert js_res.status_code == 200
     assert "VIBE FORGE WEB CLIENT" in js_res.text
     assert "classifyErrorTroubleshoot" in js_res.text
+    assert "btn-copy-json" in js_res.text
 
 
 def test_websocket_streaming_execution(client: TestClient) -> None:
